@@ -16,6 +16,9 @@ import {
   inspectSwapTransaction, assertSimulationDeltas, minOutputFromQuote,
   type SwapIntent, type BalanceDeltaInput,
 } from "./swapGuard";
+import {
+  solanaRpcEndpoints, solanaRpcVia, assertSolanaRpcConfigured,
+} from "@/lib/solana/rpc.server";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const JUP = "https://lite-api.jup.ag/swap/v1";

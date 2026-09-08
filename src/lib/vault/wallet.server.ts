@@ -36,25 +36,9 @@ export const USDC_DECIMALS = 6;
 export { FEE_RESERVE_SOL as SOL_FEE_RESERVE } from "./funding.server";
 import { FEE_RESERVE_SOL, computeAvailableSol, activeReservationsSol } from "./funding.server";
 
+/** All vault chain reads/writes go through the one authoritative RPC path. */
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
-  const errors: string[] = [];
-  for (const url of rpcEndpoints()) {
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-      if (!res.ok) { errors.push(`HTTP ${res.status}`); continue; }
-      const json = await res.json() as { result?: T; error?: { message: string } };
-      if (json.error) throw new Error(`Solana RPC ${method}: ${json.error.message}`);
-      return json.result as T;
-    } catch (e) {
-      if (e instanceof Error && e.message.startsWith("Solana RPC ")) throw e;
-      errors.push(e instanceof Error ? e.message : String(e));
-    }
-  }
-  throw new Error(`Solana RPC ${method} failed on all endpoints (${errors.join("; ")})`);
+  return solanaRpcVia<T>(rpcEndpoints(), method, params);
 }
 
 export interface VaultWallet { userId: string; publicKey: string; createdAt: string }
