@@ -28,6 +28,7 @@ import {
 import bs58 from "bs58";
 import { encryptJSON, decryptJSON } from "@/lib/crypto.server";
 import { rpcEndpoints, solBalance, tokenBalance, confirmSignature } from "@/lib/memecoin/jupiter.server";
+import { solanaRpcVia } from "@/lib/solana/rpc.server";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDC_DECIMALS = 6;
