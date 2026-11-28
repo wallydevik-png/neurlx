@@ -17,7 +17,7 @@ import {
   type SwapIntent, type BalanceDeltaInput,
 } from "./swapGuard";
 import {
-  solanaRpcEndpoints, solanaRpcVia, assertSolanaRpcConfigured,
+  solanaRpcEndpoints, solanaRpcVia, assertSolanaRpcConfigured, submitSignedTransaction,
 } from "@/lib/solana/rpc.server";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -177,12 +177,27 @@ export async function listTokenHoldings(owner: string): Promise<
 
 type Quote = { outAmount: string; inAmount: string; priceImpactPct?: string; routePlan?: unknown[] };
 
+export class JupiterQuoteError extends Error {
+  constructor(readonly status: number | null, message: string, readonly noRoute = false) {
+    super(message);
+    this.name = "JupiterQuoteError";
+  }
+}
+
 export async function getQuote(inputMint: string, outputMint: string, amountRaw: number, slippageBps: number): Promise<Quote> {
   const url = `${JUP}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${Math.floor(amountRaw)}&slippageBps=${slippageBps}&restrictIntermediateTokens=true`;
-  const res = await fetch(url, { headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error(`Jupiter quote failed (${res.status}): ${await res.text()}`);
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8_000) });
+  } catch (error) {
+    throw new JupiterQuoteError(null, `Jupiter quote network failure: ${error instanceof Error ? error.message : "unavailable"}`);
+  }
+  if (!res.ok) {
+    const status = res.status;
+    throw new JupiterQuoteError(status, `Jupiter quote failed (${status}): ${await res.text()}`, status === 400 || status === 404);
+  }
   const q = await res.json() as Quote;
-  if (!q?.outAmount) throw new Error("No route available for this token");
+  if (!q?.outAmount) throw new JupiterQuoteError(404, "No route available for this token", true);
   return q;
 }
 
@@ -237,6 +252,7 @@ async function simulateDeltas(
 /** Quote -> build -> VERIFY -> sign -> send. Returns the transaction signature. */
 export async function swap(opts: {
   secret: string; publicKey?: string | null; inputMint: string; outputMint: string; amountRaw: number; slippageBps: number;
+  submissionMode?: "standard" | "private"; maxTipLamports?: number;
 }): Promise<{ signature: string; outAmount: number; priceImpactPct: number }> {
   const kp = await keypairFromSecret(opts.secret, opts.publicKey);
   const quote = await getQuote(opts.inputMint, opts.outputMint, opts.amountRaw, opts.slippageBps);
@@ -282,9 +298,12 @@ export async function swap(opts: {
   tx.sign([kp]);
 
   const encoded = btoa(String.fromCharCode(...tx.serialize()));
-  const signature = await rpc<string>("sendTransaction", [
-    encoded, { encoding: "base64", maxRetries: 3, preflightCommitment: "confirmed" },
-  ]);
+  // Private routing is transport-only: these are the exact bytes that passed
+  // inspection/simulation and were signed above. Failure falls back to the
+  // authoritative standard RPC path without rebuilding or re-signing.
+  const { signature } = await submitSignedTransaction(
+    encoded, opts.submissionMode ?? "standard", opts.maxTipLamports ?? 0,
+  );
 
   // A signature only means the transaction was ACCEPTED for propagation. Under
   // memecoin congestion a large share of swaps are dropped or land with an
@@ -309,7 +328,7 @@ export async function confirmSignature(signature: string, timeoutMs = 45_000): P
   const deadline = Date.now() + timeoutMs;
   let lastSeen: string | null = null;
   while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 2_000));
+    await new Promise(r => setTimeout(r, 1_200));
     let status: SigStatus | null = null;
     try {
       status = await rpc<SigStatus>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }]);

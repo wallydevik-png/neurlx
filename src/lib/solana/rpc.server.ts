@@ -183,3 +183,49 @@ export async function solanaRpcVia<T>(
 export async function solanaRpc<T>(method: string, params: unknown[], timeoutMs?: number): Promise<T> {
   return solanaRpcVia<T>(solanaRpcEndpoints(), method, params, timeoutMs);
 }
+
+export type SubmissionMode = "standard" | "private";
+
+/**
+ * Submit the already-inspected and signed transaction bytes. Private mode is a
+ * transport choice only; no transaction is rebuilt, tipped, or re-signed here.
+ * Any private transport failure falls back to the authoritative standard RPC.
+ */
+export async function submitSignedTransaction(
+  encodedTransaction: string,
+  mode: SubmissionMode = "standard",
+  maxTipLamports = 0,
+): Promise<{ signature: string; route: SubmissionMode; fallbackReason?: string }> {
+  if (!Number.isFinite(maxTipLamports) || maxTipLamports < 0) throw new Error("Private tip cap must be nonnegative");
+  const params = [encodedTransaction, { encoding: "base64", maxRetries: 3, preflightCommitment: "confirmed" }];
+  const standard = async () => solanaRpc<string>("sendTransaction", params);
+  if (mode === "standard") return { signature: await standard(), route: "standard" };
+
+  const endpoint = process.env["SOLANA_PRIVATE_RPC_URL"]?.trim();
+  const apiKey = process.env["SOLANA_PRIVATE_RPC_API_KEY"]?.trim();
+  if (!endpoint) return { signature: await standard(), route: "standard", fallbackReason: "private_rpc_unconfigured" };
+
+  const label = safeEndpointLabel(endpoint);
+  const started = Date.now();
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+      headers["x-api-key"] = apiKey;
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const json = await response.json() as { result?: string; error?: { message?: string } };
+    if (!response.ok || json.error || !json.result) throw new Error(json.error?.message ?? `HTTP ${response.status}`);
+    record({ method: "sendTransaction.private", endpoint: label, ok: true, latencyMs: Date.now() - started, status: response.status });
+    return { signature: json.result, route: "private" };
+  } catch (error) {
+    const kind = error instanceof Error && /abort|timeout/i.test(error.message) ? "timeout" : "unavailable";
+    record({ method: "sendTransaction.private", endpoint: label, ok: false, latencyMs: Date.now() - started, kind });
+    return { signature: await standard(), route: "standard", fallbackReason: `private_rpc_${kind}` };
+  }
+}

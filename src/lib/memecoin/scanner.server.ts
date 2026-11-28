@@ -9,7 +9,11 @@
 // room to run. An AI thesis is layered on top for the human reading the desk,
 // but it never overrides the hard risk gates.
 
+import { geckoTerminalBaseMints, mergeCandidateMints, type GeckoTerminalPoolResponse } from "./discovery";
+import { DEFAULT_SCORING_CONFIG, type MemeScoringConfig } from "./scoringConfig";
+
 const DEX_BASE = "https://api.dexscreener.com";
+const GECKO_NEW_POOLS = "https://api.geckoterminal.com/api/v2/networks/solana/new_pools";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 
 export type MemeCandidate = {
@@ -32,11 +36,15 @@ export type MemeCandidate = {
   reasons: string[];
   riskFlags: string[];
   url: string;
+  /** Deepest pool address, used to exclude identifiable pool vaults in holder checks. */
+  poolAddress?: string;
+  aiThesis?: string;
 };
 
 type DexPair = {
   chainId: string;
   dexId: string;
+  pairAddress?: string;
   url: string;
   baseToken: { address: string; name: string; symbol: string };
   quoteToken: { address: string; symbol: string };
@@ -95,10 +103,13 @@ async function fetchDiscoveryMints(): Promise<string[]> {
     `${DEX_BASE}/token-boosts/latest/v1`,
     `${DEX_BASE}/token-boosts/top/v1`,
   ];
-  const results = await Promise.all(
-    feeds.map(f => getJson<Array<{ chainId?: string; tokenAddress?: string }>>(f)),
-  );
-  const mints = new Set<string>();
+  const [gecko, ...results] = await Promise.all([
+    getJson<GeckoTerminalPoolResponse>(GECKO_NEW_POOLS),
+    ...feeds.map(f => getJson<Array<{ chainId?: string; tokenAddress?: string }>>(f)),
+  ]);
+  // GeckoTerminal is additive and fail-soft: an outage never removes the
+  // existing DexScreener sources or changes downstream scoring/gates.
+  const mints = new Set<string>(geckoTerminalBaseMints(gecko ?? {}));
   for (const list of results) {
     for (const t of list ?? []) {
       if (t?.chainId !== "solana" || !t.tokenAddress) continue;
@@ -119,13 +130,14 @@ async function hydrateMints(mints: string[]): Promise<DexPair[]> {
 }
 
 /** Pull a broad slice of the live Solana memecoin market. */
-async function fetchSolanaPairs(): Promise<DexPair[]> {
+export async function fetchSolanaPairs(liveMints: string[] = []): Promise<DexPair[]> {
   const [discoveryMints, ...searchResults] = await Promise.all([
     fetchDiscoveryMints(),
     ...rotatingTerms().map(q =>
       getJson<{ pairs?: DexPair[] }>(`${DEX_BASE}/latest/dex/search?q=${encodeURIComponent(q)}`)),
   ]);
-  const hydrated = discoveryMints.length ? await hydrateMints(discoveryMints) : [];
+  const mints = mergeCandidateMints(discoveryMints, liveMints);
+  const hydrated = mints.length ? await hydrateMints(mints) : [];
   const all = [...hydrated, ...searchResults.flatMap(r => r?.pairs ?? [])];
 
   // One entry per token: keep the deepest pool, which is the one a sniper
@@ -146,7 +158,7 @@ async function fetchSolanaPairs(): Promise<DexPair[]> {
 const STABLE_OR_MAJOR = new Set(["SOL", "WSOL", "USDC", "USDT", "JUP", "JITOSOL", "MSOL", "BSOL", "WBTC", "WETH"]);
 
 /** The scoring brain. 0-100, plus the reasoning a trader can audit. */
-export function scoreCandidate(p: DexPair): MemeCandidate | null {
+export function scoreCandidate(p: DexPair, cfg: MemeScoringConfig = DEFAULT_SCORING_CONFIG): MemeCandidate | null {
   const symbol = (p.baseToken?.symbol ?? "").toUpperCase();
   if (!symbol || STABLE_OR_MAJOR.has(symbol)) return null;
 
@@ -169,49 +181,43 @@ export function scoreCandidate(p: DexPair): MemeCandidate | null {
 
   const reasons: string[] = [];
   const riskFlags: string[] = [];
-  let score = 40;
+  let score = cfg.base_score;
 
-  // 1. Liquidity depth — the single biggest determinant of whether you can exit.
-  if (liquidityUsd >= 250_000) { score += 16; reasons.push(`Deep liquidity $${Math.round(liquidityUsd).toLocaleString()} — clean exits`); }
-  else if (liquidityUsd >= 80_000) { score += 12; reasons.push(`Solid liquidity $${Math.round(liquidityUsd).toLocaleString()}`); }
-  else if (liquidityUsd >= 25_000) { score += 6; reasons.push(`Tradable liquidity $${Math.round(liquidityUsd).toLocaleString()}`); }
-  else { score -= 20; riskFlags.push(`Thin liquidity $${Math.round(liquidityUsd).toLocaleString()} — slippage and exit risk`); }
+  if (liquidityUsd >= cfg.liquidity_deep_usd) { score += cfg.liquidity_deep_points; reasons.push(`Deep liquidity $${Math.round(liquidityUsd).toLocaleString()} — clean exits`); }
+  else if (liquidityUsd >= cfg.liquidity_solid_usd) { score += cfg.liquidity_solid_points; reasons.push(`Solid liquidity $${Math.round(liquidityUsd).toLocaleString()}`); }
+  else if (liquidityUsd >= cfg.liquidity_tradable_usd) { score += cfg.liquidity_tradable_points; reasons.push(`Tradable liquidity $${Math.round(liquidityUsd).toLocaleString()}`); }
+  else { score -= cfg.liquidity_thin_penalty; riskFlags.push(`Thin liquidity $${Math.round(liquidityUsd).toLocaleString()} — slippage and exit risk`); }
 
-  // 2. Turnover: real money changing hands relative to pool size.
   const turnover = liquidityUsd > 0 ? volume24hUsd / liquidityUsd : 0;
-  if (turnover >= 3 && turnover <= 40) { score += 14; reasons.push(`Healthy turnover ${turnover.toFixed(1)}x liquidity in 24h`); }
-  else if (turnover > 40) { score += 4; riskFlags.push(`Hyper-rotational turnover ${turnover.toFixed(0)}x — bot-dominated`); }
-  else if (turnover < 0.5) { score -= 12; riskFlags.push("Volume is drying up relative to pool size"); }
+  if (turnover >= cfg.turnover_healthy_min && turnover <= cfg.turnover_healthy_max) { score += cfg.turnover_healthy_points; reasons.push(`Healthy turnover ${turnover.toFixed(1)}x liquidity in 24h`); }
+  else if (turnover > cfg.turnover_healthy_max) { score += cfg.turnover_hyper_points; riskFlags.push(`Hyper-rotational turnover ${turnover.toFixed(0)}x — bot-dominated`); }
+  else if (turnover < cfg.turnover_low) { score -= cfg.turnover_low_penalty; riskFlags.push("Volume is drying up relative to pool size"); }
 
-  // 3. Buy pressure in the last hour.
-  if (buySellRatio >= 1.6) { score += 12; reasons.push(`Buy pressure ${buySellRatio.toFixed(2)}:1 over the last hour`); }
-  else if (buySellRatio >= 1.15) { score += 6; reasons.push(`Mild net buying ${buySellRatio.toFixed(2)}:1`); }
-  else if (buySellRatio < 0.8) { score -= 14; riskFlags.push(`Distribution — sellers outpacing buyers (${buySellRatio.toFixed(2)}:1)`); }
+  if (buySellRatio >= cfg.buy_pressure_strong) { score += cfg.buy_pressure_strong_points; reasons.push(`Buy pressure ${buySellRatio.toFixed(2)}:1 over the last hour`); }
+  else if (buySellRatio >= cfg.buy_pressure_mild) { score += cfg.buy_pressure_mild_points; reasons.push(`Mild net buying ${buySellRatio.toFixed(2)}:1`); }
+  else if (buySellRatio < cfg.buy_pressure_distribution) { score -= cfg.buy_pressure_distribution_penalty; riskFlags.push(`Distribution — sellers outpacing buyers (${buySellRatio.toFixed(2)}:1)`); }
 
-  // 4. Age band. Under 15m is snipe-bot territory; 30m–3d is the sweet spot.
-  if (ageMinutes < 15) { score -= 10; riskFlags.push("Under 15 minutes old — launch-bot window, unverified liquidity"); }
-  else if (ageMinutes <= 4320) { score += 10; reasons.push(`Age ${ageMinutes < 60 ? `${ageMinutes}m` : `${Math.round(ageMinutes / 60)}h`} — inside the momentum window`); }
-  else if (ageMinutes > 43200) { score -= 4; riskFlags.push("Older token — momentum edge is weaker"); }
+  if (ageMinutes < cfg.age_bot_minutes) { score -= cfg.age_bot_penalty; riskFlags.push("Under 15 minutes old — launch-bot window, unverified liquidity"); }
+  else if (ageMinutes <= cfg.age_momentum_max_minutes) { score += cfg.age_momentum_points; reasons.push(`Age ${ageMinutes < 60 ? `${ageMinutes}m` : `${Math.round(ageMinutes / 60)}h`} — inside the momentum window`); }
+  else if (ageMinutes > cfg.age_old_minutes) { score -= cfg.age_old_penalty; riskFlags.push("Older token — momentum edge is weaker"); }
 
-  // 5. Momentum shape: we want a rising trend, not a vertical blow-off.
-  if (change5m > 25) { score -= 12; riskFlags.push(`Vertical 5m candle +${change5m.toFixed(0)}% — chasing the top`); }
-  else if (change5m > 2 && change1h > 5) { score += 12; reasons.push(`Stacked momentum: +${change5m.toFixed(1)}% 5m, +${change1h.toFixed(1)}% 1h`); }
-  else if (change1h < -15) { score -= 12; riskFlags.push(`Breaking down -${Math.abs(change1h).toFixed(0)}% on the hour`); }
-  if (change6h > 0 && change1h > 0) { score += 4; reasons.push("Trend intact across 1h and 6h"); }
+  if (change5m > cfg.momentum_vertical_5m) { score -= cfg.momentum_vertical_penalty; riskFlags.push(`Vertical 5m candle +${change5m.toFixed(0)}% — chasing the top`); }
+  else if (change5m > cfg.momentum_stacked_5m && change1h > cfg.momentum_stacked_1h) { score += cfg.momentum_stacked_points; reasons.push(`Stacked momentum: +${change5m.toFixed(1)}% 5m, +${change1h.toFixed(1)}% 1h`); }
+  else if (change1h < cfg.momentum_breakdown_1h) { score -= cfg.momentum_breakdown_penalty; riskFlags.push(`Breaking down -${Math.abs(change1h).toFixed(0)}% on the hour`); }
+  if (change6h > 0 && change1h > 0) { score += cfg.trend_points; reasons.push("Trend intact across 1h and 6h"); }
 
-  // 6. Room to run — a token already at a huge FDV has less asymmetry.
-  if (fdvUsd > 0 && fdvUsd < 2_000_000) { score += 8; reasons.push(`Micro cap $${Math.round(fdvUsd).toLocaleString()} — asymmetric upside`); }
-  else if (fdvUsd > 150_000_000) { score -= 8; riskFlags.push("Large cap already — limited multiple left"); }
+  if (fdvUsd > 0 && fdvUsd < cfg.fdv_micro_max_usd) { score += cfg.fdv_micro_points; reasons.push(`Micro cap $${Math.round(fdvUsd).toLocaleString()} — asymmetric upside`); }
+  else if (fdvUsd > cfg.fdv_large_min_usd) { score -= cfg.fdv_large_penalty; riskFlags.push("Large cap already — limited multiple left"); }
 
-  // 7. Rug heuristics.
-  if (fdvUsd > 0 && liquidityUsd / fdvUsd < 0.015) { score -= 15; riskFlags.push("Liquidity is tiny versus market cap — classic rug shape"); }
-  if (txns24h < 150) { score -= 10; riskFlags.push(`Only ${txns24h} trades in 24h — illiquid crowd`); }
-  if (!p.info?.socials?.length && !p.info?.websites?.length) { score -= 6; riskFlags.push("No socials or website attached"); }
-  if (volume5mUsd === 0 && volume1hUsd === 0) { score -= 15; riskFlags.push("No trading activity in the last hour"); }
+  if (fdvUsd > 0 && liquidityUsd / fdvUsd < cfg.rug_liquidity_fdv_ratio) { score -= cfg.rug_liquidity_fdv_penalty; riskFlags.push("Liquidity is tiny versus market cap — classic rug shape"); }
+  if (txns24h < cfg.low_txns_24h) { score -= cfg.low_txns_penalty; riskFlags.push(`Only ${txns24h} trades in 24h — illiquid crowd`); }
+  if (!p.info?.socials?.length && !p.info?.websites?.length) { score -= cfg.no_social_penalty; riskFlags.push("No socials or website attached"); }
+  if (volume5mUsd === 0 && volume1hUsd === 0) { score -= cfg.inactivity_penalty; riskFlags.push("No trading activity in the last hour"); }
 
   score = Math.max(0, Math.min(100, Math.round(score)));
+  // Immutable safety floors are deliberately NOT part of the versioned config.
   const hardFail = liquidityUsd < 15_000 || buySellRatio < 0.6 || (fdvUsd > 0 && liquidityUsd / fdvUsd < 0.008);
-  const verdict: MemeCandidate["verdict"] = hardFail ? "avoid" : score >= 72 ? "snipe" : score >= 55 ? "watch" : "avoid";
+  const verdict: MemeCandidate["verdict"] = hardFail ? "avoid" : score >= cfg.snipe_threshold ? "snipe" : score >= cfg.watch_threshold ? "watch" : "avoid";
 
   return {
     mint: p.baseToken.address,
@@ -221,6 +227,7 @@ export function scoreCandidate(p: DexPair): MemeCandidate | null {
     change5m, change1h, change6h, buySellRatio, txns24h,
     score, verdict, reasons, riskFlags,
     url: p.url,
+    poolAddress: p.pairAddress,
   };
 }
 
@@ -236,10 +243,14 @@ export interface MemeScanResult {
 }
 
 /** Scan the live market and return ranked candidates plus scan telemetry. */
-export async function scanMemecoinsDetailed(limit = 20): Promise<MemeScanResult> {
-  const pairs = await fetchSolanaPairs();
+export async function scanMemecoinsDetailed(
+  limit = 20,
+  liveMints: string[] = [],
+  config: MemeScoringConfig = DEFAULT_SCORING_CONFIG,
+): Promise<MemeScanResult> {
+  const pairs = await fetchSolanaPairs(liveMints);
   const scored = pairs
-    .map(scoreCandidate)
+    .map((pair) => scoreCandidate(pair, config))
     .filter((c): c is MemeCandidate => c !== null)
     .sort((a, b) => b.score - a.score);
   const verdicts = { snipe: 0, watch: 0, avoid: 0 };
@@ -248,8 +259,12 @@ export async function scanMemecoinsDetailed(limit = 20): Promise<MemeScanResult>
 }
 
 /** Scan the live market and return ranked candidates. */
-export async function scanMemecoins(limit = 20): Promise<MemeCandidate[]> {
-  return (await scanMemecoinsDetailed(limit)).candidates;
+export async function scanMemecoins(
+  limit = 20,
+  liveMints: string[] = [],
+  config: MemeScoringConfig = DEFAULT_SCORING_CONFIG,
+): Promise<MemeCandidate[]> {
+  return (await scanMemecoinsDetailed(limit, liveMints, config)).candidates;
 }
 
 /** Live price for one mint (used for open-position management). */

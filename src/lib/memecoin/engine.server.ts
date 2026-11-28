@@ -1,8 +1,10 @@
 // Memecoin sniper engine: scan -> gate -> execute -> manage exits.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { scanMemecoins, priceForMint, aiThesis, type MemeCandidate } from "./scanner.server";
-import { swap, tokenBalance, solBalance, SOL_MINT } from "./jupiter.server";
+import { priceForMint, aiThesis, type MemeCandidate } from "./scanner.server";
+import { swap, tokenBalance, SOL_MINT } from "./jupiter.server";
 import { decryptJSON } from "@/lib/crypto.server";
+import { evaluateLossStreakAfterClose, isLossCooldownActive } from "@/lib/risk/lossStreak";
+import { runBoundedCycleLoop } from "./cycleLoop";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB = SupabaseClient<any, any, any>;
@@ -11,12 +13,23 @@ export type MemeSettings = {
   enabled: boolean; autotrade: boolean; buy_amount_sol: number; max_open_positions: number;
   take_profit_pct: number; stop_loss_pct: number; trailing_stop_pct: number;
   min_liquidity_usd: number; min_score: number; slippage_bps: number; max_daily_loss_sol: number;
+  rugcheck_enabled: boolean;
+  rugcheck_top1_max_pct: number;
+  rugcheck_top10_max_pct: number;
+  rugcheck_roundtrip_loss_max_pct: number;
+  submission_mode: "standard" | "private";
+  private_max_tip_lamports: number;
+  consecutive_loss_limit: number;
+  cooldown_minutes: number;
 };
 
 const DEFAULTS: MemeSettings = {
   enabled: false, autotrade: false, buy_amount_sol: 0.05, max_open_positions: 3,
   take_profit_pct: 60, stop_loss_pct: 25, trailing_stop_pct: 20,
   min_liquidity_usd: 25000, min_score: 70, slippage_bps: 300, max_daily_loss_sol: 0.25,
+  rugcheck_enabled: true, rugcheck_top1_max_pct: 20, rugcheck_top10_max_pct: 50,
+  rugcheck_roundtrip_loss_max_pct: 25, submission_mode: "standard", private_max_tip_lamports: 0,
+  consecutive_loss_limit: 3, cooldown_minutes: 120,
 };
 
 export async function loadSettings(db: DB, userId: string): Promise<MemeSettings> {
@@ -58,7 +71,16 @@ export type ScanTelemetry = {
 /** Refresh the scanned universe and persist the ranked candidates. */
 export async function refreshSignals(db: DB): Promise<{ candidates: MemeCandidate[]; scan: ScanTelemetry }> {
   const { scanMemecoinsDetailed } = await import("./scanner.server");
-  const res = await scanMemecoinsDetailed(20);
+  const { loadMemecoinScoringConfig } = await import("./scoringConfig.server");
+  const config = await loadMemecoinScoringConfig(db);
+  let liveMints: string[] = [];
+  const liveSince = new Date(Date.now() - 5 * 60_000).toISOString();
+  const { data: liveRows } = await db.from("memecoin_live_candidates")
+    .select("mint").gte("detected_at", liveSince).order("detected_at", { ascending: false }).limit(100);
+  liveMints = (liveRows ?? []).map((row: { mint: string }) => row.mint);
+  await db.from("memecoin_live_candidates").delete()
+    .lt("detected_at", new Date(Date.now() - 15 * 60_000).toISOString());
+  const res = await scanMemecoinsDetailed(20, liveMints, config);
   if (!res.candidates.length) {
     // A rate-limited provider must not look like an empty market. Reuse the
     // recent persisted feed so exits/entries can still be evaluated, and say
@@ -90,13 +112,16 @@ export async function refreshSignals(db: DB): Promise<{ candidates: MemeCandidat
     // rows within the 6h window and the feed looked frozen.
     const mints = candidates.map(c => c.mint);
     await db.from("memecoin_signals").delete().in("mint", mints);
-    await db.from("memecoin_signals").insert(candidates.map(c => ({
+    const { data: persisted, error: signalError } = await db.from("memecoin_signals").insert(candidates.map(c => ({
       mint: c.mint, symbol: c.symbol, name: c.name, score: c.score, verdict: c.verdict,
       price_usd: c.priceUsd, liquidity_usd: c.liquidityUsd, volume_24h_usd: c.volume24hUsd,
       fdv_usd: c.fdvUsd, age_minutes: Math.min(c.ageMinutes, 2147483647),
       change_5m: c.change5m, change_1h: c.change1h, buy_sell_ratio: c.buySellRatio,
       reasons: c.reasons, risk_flags: c.riskFlags, ai_thesis: theses[c.symbol] ?? null,
-    })));
+    }))).select("id,mint,score,verdict,price_usd,risk_flags");
+    if (signalError) throw new Error(`Signal persistence failed: ${signalError.message}`);
+    const { recordSignalOutcomes } = await import("./outcomes.server");
+    await recordSignalOutcomes(db, persisted ?? []);
     // Keep the feed tight — only the recent window matters for a sniper.
     const cutoff = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
     await db.from("memecoin_signals").delete().lt("created_at", cutoff);
@@ -107,8 +132,47 @@ export async function refreshSignals(db: DB): Promise<{ candidates: MemeCandidat
   };
 }
 
+async function lossCooldownUntil(db: DB, userId: string): Promise<string | null> {
+  const { data, error } = await db.from("memecoin_safety_state").select("cooldown_until")
+    .eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(`Loss-streak safety state unavailable: ${error.message}`);
+  return isLossCooldownActive(data?.cooldown_until) ? data.cooldown_until as string : null;
+}
+
+async function updateLossCooldownAfterClose(db: DB, userId: string, settings: MemeSettings): Promise<void> {
+  const [{ data: state }, { data: recent }] = await Promise.all([
+    db.from("memecoin_safety_state").select("last_close_id,cooldown_until").eq("user_id", userId).maybeSingle(),
+    db.from("memecoin_positions").select("id,pnl_sol,closed_at").eq("user_id", userId)
+      .eq("status", "closed").order("closed_at", { ascending: false }).limit(20),
+  ]);
+  const latest = recent?.[0];
+  if (!latest || state?.last_close_id === latest.id) return;
+  const streak = evaluateLossStreakAfterClose((recent ?? []).map((row: { pnl_sol: number | null; closed_at: string }) => ({
+    pnl: Number(row.pnl_sol ?? 0), closedAt: row.closed_at,
+  })), { consecutiveLossLimit: settings.consecutive_loss_limit, cooldownMinutes: settings.cooldown_minutes });
+  const cooldownUntil = streak.triggered
+    ? new Date(Date.now() + Math.max(1, settings.cooldown_minutes) * 60_000).toISOString()
+    : (isLossCooldownActive(state?.cooldown_until) ? state.cooldown_until as string : null);
+  await db.from("memecoin_safety_state").upsert({
+    user_id: userId,
+    last_close_id: latest.id,
+    cooldown_until: cooldownUntil,
+    updated_at: new Date().toISOString(),
+  });
+}
+
 /** Open a snipe on one candidate, funded from the user's vault balance. */
 export async function buyCandidate(db: DB, userId: string, c: MemeCandidate, s: MemeSettings) {
+  const cooldownUntil = await lossCooldownUntil(db, userId);
+  if (cooldownUntil) throw new Error(`loss_streak_cooldown:${cooldownUntil}`);
+
+  // Shared manual + autonomous boundary: every buy passes on-chain rug checks
+  // before any vault reservation or signing operation can occur.
+  const { checkMemecoinRug, RugCheckRejected } = await import("./rugcheck.server");
+  const rugCheck = await checkMemecoinRug(db, c, s);
+  await db.from("memecoin_signals").update({ rug_check: rugCheck }).eq("mint", c.mint);
+  if (!rugCheck.passed) throw new RugCheckRejected(rugCheck);
+
   const wallet = await loadWalletSecret(db, userId);
   if (!wallet) throw new Error("Your NeurlX vault is not ready yet — open the Vault page to create your deposit address");
 
@@ -120,7 +184,8 @@ export async function buyCandidate(db: DB, userId: string, c: MemeCandidate, s: 
   const balances = await vaultBalances(db as unknown as SupabaseClient, userId, wallet.publicKey);
   if (balances.error) throw new Error(`Vault balance unavailable: ${balances.error}`);
 
-  const needed = s.buy_amount_sol + 0.01;
+  const privateTipSol = s.submission_mode === "private" ? Math.max(0, s.private_max_tip_lamports) / 1e9 : 0;
+  const needed = s.buy_amount_sol + 0.01 + privateTipSol;
   // Atomic claim: the database serialises this per user, so two concurrent
   // snipes can never both spend the same SOL.
   const claim = await reserveVaultSol(
@@ -140,6 +205,7 @@ export async function buyCandidate(db: DB, userId: string, c: MemeCandidate, s: 
     result = await swap({
       secret: wallet.secret, publicKey: wallet.publicKey, inputMint: SOL_MINT, outputMint: c.mint,
       amountRaw: Math.floor(s.buy_amount_sol * 1e9), slippageBps: s.slippage_bps,
+      submissionMode: s.submission_mode, maxTipLamports: s.private_max_tip_lamports,
     });
   } catch (e) {
     // Failed or unconfirmed swap: hand the funds straight back. No position
@@ -175,6 +241,8 @@ export async function sellPosition(db: DB, userId: string, positionId: string, r
     await db.from("memecoin_positions").update({
       status: "closed", exit_reason: "no_tokens_held", closed_at: new Date().toISOString(),
     }).eq("id", positionId);
+    const settings = await loadSettings(db, userId);
+    await updateLossCooldownAfterClose(db, userId, settings);
     return { closed: true, signature: null };
   }
 
@@ -182,6 +250,7 @@ export async function sellPosition(db: DB, userId: string, positionId: string, r
   const result = await swap({
     secret: wallet.secret, publicKey: wallet.publicKey, inputMint: pos.mint as string, outputMint: SOL_MINT,
     amountRaw: held.amount, slippageBps: Math.max(settings.slippage_bps, 500),
+    submissionMode: settings.submission_mode, maxTipLamports: settings.private_max_tip_lamports,
   });
 
   const outSol = result.outAmount / 1e9;
@@ -194,6 +263,7 @@ export async function sellPosition(db: DB, userId: string, positionId: string, r
     pnl_pct: Number(pos.amount_sol) > 0 ? (pnlSol / Number(pos.amount_sol)) * 100 : 0,
     closed_at: new Date().toISOString(),
   }).eq("id", positionId);
+  await updateLossCooldownAfterClose(db, userId, settings);
 
   return { closed: true, signature: result.signature, pnlSol };
 }
@@ -250,6 +320,12 @@ export async function runMemecoinCycle(db: DB, userId: string) {
     return { skipped: "autotrade_off", exits, entries, notes, scan, scanned: candidates.length };
   }
 
+  const cooldownUntil = await lossCooldownUntil(db, userId);
+  if (cooldownUntil) {
+    notes.push(`loss_streak_cooldown:${cooldownUntil}`);
+    return { skipped: `loss_streak_cooldown:${cooldownUntil}`, exits, entries, notes, scan };
+  }
+
   // Daily loss circuit breaker.
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { data: closedToday } = await db.from("memecoin_positions")
@@ -280,4 +356,9 @@ export async function runMemecoinCycle(db: DB, userId: string) {
   }
 
   return { exits, entries, notes, scan, scanned: candidates.length };
+}
+
+/** Repeat complete passes inside the cron budget; each pass and every buy is awaited. */
+export async function runMemecoinCycleLoop(db: DB, userId: string, deadlineMs: number, minGapMs = 4000) {
+  return runBoundedCycleLoop(() => runMemecoinCycle(db, userId), deadlineMs, minGapMs);
 }

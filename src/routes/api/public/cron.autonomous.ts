@@ -32,27 +32,37 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
         const memecoinTask = (async () => {
           const memeResults: Array<{
             userId: string; entries?: number; exits?: number; skipped?: string; error?: string;
-            notes?: string[]; scanned?: number; snipeable?: number;
+            notes?: string[]; scanned?: number; snipeable?: number; passes?: number;
           }> = [];
+          const deadlineMs = requestStartedMs + requestBudgetMs - 3_000;
           const { data: memeUsers } = await supabaseAdmin.from("memecoin_settings")
             .select("user_id").eq("enabled", true);
-          if (!memeUsers?.length) return memeResults;
-          const { runMemecoinCycle } = await import("@/lib/memecoin/engine.server");
-          for (const m of memeUsers) {
-            try {
-              const r = await runMemecoinCycle(supabaseAdmin, m.user_id);
-              memeResults.push({
-                userId: m.user_id, entries: r.entries?.length ?? 0,
-                exits: r.exits?.length ?? 0, skipped: r.skipped,
-                notes: r.notes?.slice(0, 10) ?? [],
-                scanned: r.scan?.universe ?? 0,
-                snipeable: r.scan?.verdicts.snipe ?? 0,
-              });
-            } catch (e) {
-              memeResults.push({ userId: m.user_id, error: e instanceof Error ? e.message : String(e) });
-            }
+          const { runMemecoinCycleLoop } = await import("@/lib/memecoin/engine.server");
+          // Independent vaults allow five users to progress concurrently, while
+          // every user's own passes and buys remain strictly sequential.
+          for (let offset = 0; offset < (memeUsers ?? []).length; offset += 5) {
+            const batch = (memeUsers ?? []).slice(offset, offset + 5);
+            const settled = await Promise.all(batch.map(async (m) => {
+              try {
+                const r = await runMemecoinCycleLoop(supabaseAdmin, m.user_id, deadlineMs);
+                return {
+                  userId: m.user_id, entries: r.entries.length,
+                  exits: r.exits.length, skipped: r.skipped,
+                  notes: r.notes.slice(0, 10),
+                  scanned: r.scan?.universe ?? 0,
+                  snipeable: r.scan?.verdicts.snipe ?? 0,
+                  passes: r.passes,
+                };
+              } catch (e) {
+                return { userId: m.user_id, error: e instanceof Error ? e.message : String(e) };
+              }
+            }));
+            memeResults.push(...settled);
+            if (Date.now() >= deadlineMs) break;
           }
-          return memeResults;
+          const { resolveMemecoinSignalOutcomes } = await import("@/lib/memecoin/outcomes.server");
+          const outcomes = await resolveMemecoinSignalOutcomes(supabaseAdmin, deadlineMs, 20);
+          return { results: memeResults, outcomes };
         })();
 
         // Reconciliation runs first: check whether the broker still actually
@@ -148,12 +158,13 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
             });
           }
         }
-        const memeResults = await memecoinTask;
+        const memeTaskResult = await memecoinTask;
 
         return Response.json({
           ok: true, users: results.length, results,
           reconciliation: reconcileResults, protection: protectionResults,
-          memecoin: memeResults,
+          memecoin: memeTaskResult.results,
+          memecoin_outcomes: memeTaskResult.outcomes,
         });
 
       },
