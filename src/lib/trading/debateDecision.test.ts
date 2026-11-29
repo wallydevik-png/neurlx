@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDebateDecision, type DebateAnalysis } from "./debateDecision";
+import { applyDebateDecision, canRunDebate, parseDebateAnalysis, type DebateAnalysis } from "./debateDecision";
 
 const analysis = (verdict: DebateAnalysis["verdict"], sizeMultiplier = 1): DebateAnalysis => ({
   role: "risk_manager",
@@ -29,5 +29,19 @@ describe("post-committee debate decision", () => {
 
   it("cannot originate a trade when committee size is zero", () => {
     expect(applyDebateDecision(0, [analysis("approve", 2)])).toMatchObject({ approved: false, size: 0 });
+  });
+
+  it("enforces the three-call daily budget without exceeding the cap", () => {
+    expect(canRunDebate(27, 30)).toBe(true);
+    expect(canRunDebate(28, 30)).toBe(false);
+    expect(canRunDebate(0, 0)).toBe(false);
+  });
+
+  it("accepts only bounded structured verdicts and normalizes approve/veto size", () => {
+    expect(parseDebateAnalysis("bull", JSON.stringify({ verdict: "approve", sizeMultiplier: 0.2, reason: "valid" }))).toMatchObject({ sizeMultiplier: 1 });
+    expect(parseDebateAnalysis("bear", JSON.stringify({ verdict: "veto", sizeMultiplier: 1, reason: "unsafe" }))).toMatchObject({ sizeMultiplier: 0 });
+    expect(() => parseDebateAnalysis("risk_manager", JSON.stringify({ verdict: "increase", sizeMultiplier: 2, reason: "bad" }))).toThrow();
+    expect(() => parseDebateAnalysis("risk_manager", JSON.stringify({ verdict: "reduce", sizeMultiplier: 1.2, reason: "bad" }))).toThrow();
+    expect(() => parseDebateAnalysis("risk_manager", "not-json")).toThrow();
   });
 });

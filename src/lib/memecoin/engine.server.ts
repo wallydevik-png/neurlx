@@ -5,6 +5,7 @@ import { swap, tokenBalance, SOL_MINT } from "./jupiter.server";
 import { decryptJSON } from "@/lib/crypto.server";
 import { evaluateLossStreakAfterClose, isLossCooldownActive } from "@/lib/risk/lossStreak";
 import { runBoundedCycleLoop } from "./cycleLoop";
+import { computeBuyFundingNeed } from "./executionCosts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB = SupabaseClient<any, any, any>;
@@ -118,6 +119,7 @@ export async function refreshSignals(db: DB): Promise<{ candidates: MemeCandidat
       fdv_usd: c.fdvUsd, age_minutes: Math.min(c.ageMinutes, 2147483647),
       change_5m: c.change5m, change_1h: c.change1h, buy_sell_ratio: c.buySellRatio,
       reasons: c.reasons, risk_flags: c.riskFlags, ai_thesis: theses[c.symbol] ?? null,
+      pool_address: c.poolAddress ?? null,
     }))).select("id,mint,score,verdict,price_usd,risk_flags");
     if (signalError) throw new Error(`Signal persistence failed: ${signalError.message}`);
     const { recordSignalOutcomes } = await import("./outcomes.server");
@@ -184,8 +186,7 @@ export async function buyCandidate(db: DB, userId: string, c: MemeCandidate, s: 
   const balances = await vaultBalances(db as unknown as SupabaseClient, userId, wallet.publicKey);
   if (balances.error) throw new Error(`Vault balance unavailable: ${balances.error}`);
 
-  const privateTipSol = s.submission_mode === "private" ? Math.max(0, s.private_max_tip_lamports) / 1e9 : 0;
-  const needed = s.buy_amount_sol + 0.01 + privateTipSol;
+  const needed = computeBuyFundingNeed(s.buy_amount_sol, s.submission_mode, s.private_max_tip_lamports);
   // Atomic claim: the database serialises this per user, so two concurrent
   // snipes can never both spend the same SOL.
   const claim = await reserveVaultSol(

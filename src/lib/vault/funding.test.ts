@@ -37,6 +37,24 @@ function table(name: string) {
         { select: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) },
       );
     },
+    update(patch: Row) {
+      const updateApi = {
+        eq(k: string, v: unknown) {
+          rows.filter(row => row[k] === v).forEach(row => Object.assign(row, patch));
+          return updateApi;
+        },
+        then(res: (v: { data: null; error: null }) => unknown) {
+          return Promise.resolve(res({ data: null, error: null }));
+        },
+      };
+      return updateApi;
+    },
+    upsert(row: Row) {
+      const id = row["user_id"];
+      const existing = rows.find(existingRow => existingRow["user_id"] === id);
+      if (existing) Object.assign(existing, row); else rows.push(row);
+      return Promise.resolve({ data: row, error: null });
+    },
     then(res: (v: { data: Row[]; error: null }) => unknown) {
       return Promise.resolve(res({ data: rows.filter(match), error: null }));
     },
@@ -83,6 +101,23 @@ vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: fakeAdm
 const chain = { sol: 0, usdcRaw: 0 };
 const swapCalls: Array<Record<string, unknown>> = [];
 const swapBehaviour = { fail: false };
+const rugCheckBehaviour = { passed: true, failures: [] as string[], calls: 0 };
+vi.mock("@/lib/memecoin/rugcheck.server", () => ({
+  checkMemecoinRug: async () => {
+    rugCheckBehaviour.calls++;
+    return {
+      passed: rugCheckBehaviour.passed,
+      failures: rugCheckBehaviour.failures,
+      metrics: {}, checkedAt: new Date().toISOString(),
+    };
+  },
+  RugCheckRejected: class RugCheckRejected extends Error {
+    constructor(readonly result: { failures: string[] }) {
+      super(`rugcheck:${result.failures.join(",")}`);
+    }
+  },
+}));
+
 vi.mock("@/lib/memecoin/jupiter.server", () => ({
   rpcEndpoints: () => ["http://rpc.invalid"],
   solBalance: async () => chain.sol,
@@ -119,6 +154,9 @@ beforeEach(() => {
   chain.usdcRaw = 0;
   swapCalls.length = 0;
   swapBehaviour.fail = false;
+  rugCheckBehaviour.passed = true;
+  rugCheckBehaviour.failures = [];
+  rugCheckBehaviour.calls = 0;
 });
 
 describe("per-user vault address", () => {
@@ -206,13 +244,46 @@ describe("atomic reservations", () => {
 });
 
 describe("the engine funds trades from the vault", () => {
-  it("spends the vault balance and signs with the vault key", async () => {
+  it("spends the vault balance and signs with the vault key after the shared rug check", async () => {
     const wallet = await ensureVaultWallet(ALICE);
     chain.sol = 2;
+    tables.memecoin_signals = [{ mint: "MintAAA" }];
     const res = await buyCandidate(db, ALICE, candidate, settings);
+    expect(rugCheckBehaviour.calls).toBe(1);
+    expect(tables.memecoin_signals[0]?.["rug_check"]).toMatchObject({ passed: true });
     expect(swapCalls).toHaveLength(1);
     expect(swapCalls[0]!["publicKey"]).toBe(wallet.publicKey);
     expect(res.signature).toBe("sig-confirmed");
+  });
+
+  it("rejects a failed rug check before reserving funds or signing", async () => {
+    await ensureVaultWallet(ALICE);
+    chain.sol = 2;
+    rugCheckBehaviour.passed = false;
+    rugCheckBehaviour.failures = ["mint_authority_active"];
+    await expect(buyCandidate(db, ALICE, candidate, settings)).rejects.toThrow(/mint_authority_active/);
+    expect(tables.vault_reservations).toHaveLength(0);
+    expect(swapCalls).toHaveLength(0);
+  });
+
+  it("blocks new entries during a loss-streak cooldown", async () => {
+    await ensureVaultWallet(ALICE);
+    chain.sol = 2;
+    tables.memecoin_safety_state = [{ user_id: ALICE, cooldown_until: new Date(Date.now() + 60_000).toISOString() }];
+    await expect(buyCandidate(db, ALICE, candidate, settings)).rejects.toThrow(/loss_streak_cooldown/);
+    expect(rugCheckBehaviour.calls).toBe(0);
+    expect(tables.vault_reservations).toHaveLength(0);
+    expect(swapCalls).toHaveLength(0);
+  });
+
+  it("includes the private tip cap in the atomic vault claim", async () => {
+    await ensureVaultWallet(ALICE);
+    chain.sol = 2;
+    await buyCandidate(db, ALICE, candidate, {
+      buy_amount_sol: 0.5, slippage_bps: 100, max_open_positions: 3,
+      submission_mode: "private", private_max_tip_lamports: 2_000_000,
+    } as never);
+    expect(Number(tables.vault_reservations[0]?.["amount_sol"])).toBeCloseTo(0.512, 9);
   });
 
   it("ignores a linked wallet entirely — an unfunded link does not block trading", async () => {

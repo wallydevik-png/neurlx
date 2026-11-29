@@ -263,6 +263,7 @@ export const snipeSignal = createServerFn({ method: "POST" })
       change5m: Number(sig.change_5m ?? 0), change1h: Number(sig.change_1h ?? 0), change6h: 0,
       buySellRatio: Number(sig.buy_sell_ratio ?? 1), txns24h: 0,
       score: Number(sig.score ?? 0), verdict: "snipe", reasons: [], riskFlags: [], url: "",
+      poolAddress: sig.pool_address ?? undefined,
     }, settings);
     return { signature: r.signature };
   });

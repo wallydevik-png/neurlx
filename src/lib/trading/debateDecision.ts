@@ -8,6 +8,25 @@ export interface DebateAnalysis {
   reason: string;
 }
 
+export function canRunDebate(usedCalls: number, dailyCap: number, requiredCalls = 3): boolean {
+  return usedCalls >= 0 && requiredCalls > 0 && usedCalls + requiredCalls <= Math.max(0, Math.floor(dailyCap));
+}
+
+export function parseDebateAnalysis(role: DebateRole, text: string): DebateAnalysis {
+  const value = JSON.parse(text) as { verdict?: unknown; sizeMultiplier?: unknown; reason?: unknown };
+  if (value.verdict !== "approve" && value.verdict !== "reduce" && value.verdict !== "veto") throw new Error("invalid verdict");
+  if (typeof value.sizeMultiplier !== "number" || !Number.isFinite(value.sizeMultiplier) || value.sizeMultiplier < 0 || value.sizeMultiplier > 1) {
+    throw new Error("invalid size multiplier");
+  }
+  if (typeof value.reason !== "string" || !value.reason.trim() || value.reason.length > 600) throw new Error("invalid reason");
+  return {
+    role,
+    verdict: value.verdict,
+    sizeMultiplier: value.verdict === "veto" ? 0 : value.verdict === "approve" ? 1 : value.sizeMultiplier,
+    reason: value.reason.trim(),
+  };
+}
+
 export interface AppliedDebateDecision {
   approved: boolean;
   size: number;

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateResponse } from "@lovable.dev/ai-gateway";
-import { applyDebateDecision, type AppliedDebateDecision, type DebateAnalysis, type DebateRole } from "./debateDecision";
+import { applyDebateDecision, canRunDebate, parseDebateAnalysis, type AppliedDebateDecision, type DebateAnalysis, type DebateRole } from "./debateDecision";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB = SupabaseClient<any, any, any>;
@@ -26,21 +26,6 @@ export interface TradeDebateResult {
   decision: AppliedDebateDecision;
   callCount: number;
   skipReason?: string;
-}
-
-function parseAnalysis(role: DebateRole, text: string): DebateAnalysis {
-  const value = JSON.parse(text) as { verdict?: unknown; sizeMultiplier?: unknown; reason?: unknown };
-  if (value.verdict !== "approve" && value.verdict !== "reduce" && value.verdict !== "veto") throw new Error("invalid verdict");
-  if (typeof value.sizeMultiplier !== "number" || !Number.isFinite(value.sizeMultiplier) || value.sizeMultiplier < 0 || value.sizeMultiplier > 1) {
-    throw new Error("invalid size multiplier");
-  }
-  if (typeof value.reason !== "string" || !value.reason.trim() || value.reason.length > 600) throw new Error("invalid reason");
-  return {
-    role,
-    verdict: value.verdict,
-    sizeMultiplier: value.verdict === "veto" ? 0 : value.verdict === "approve" ? 1 : value.sizeMultiplier,
-    reason: value.reason.trim(),
-  };
 }
 
 function responseText(response: unknown): string {
@@ -82,7 +67,7 @@ async function requestAnalysis(input: TradeDebateInput, role: DebateRole): Promi
   }, { signal: AbortSignal.timeout(8_000), maxRetries: 0, runId: `${input.userId}:${input.signalId}:${role}` });
   const text = responseText(response);
   if (!text) throw new Error("empty structured response");
-  return parseAnalysis(role, text);
+  return parseDebateAnalysis(role, text);
 }
 
 async function persistDebate(db: DB, input: TradeDebateInput, result: TradeDebateResult, analyses: DebateAnalysis[]): Promise<string | null> {
@@ -112,7 +97,7 @@ export async function runTradeDebate(db: DB, input: TradeDebateInput): Promise<T
   const { data: prior } = await db.from("trade_debates").select("call_count")
     .eq("user_id", input.userId).gte("created_at", dayStart.toISOString());
   const used = (prior ?? []).reduce((sum: number, row: { call_count: number }) => sum + Number(row.call_count ?? 0), 0);
-  if (used + ROLES.length > Math.max(0, Math.floor(input.dailyCallCap))) {
+  if (!canRunDebate(used, input.dailyCallCap, ROLES.length)) {
     const result: TradeDebateResult = {
       id: null, status: "skipped", decision: PASS(input.committeeSize), callCount: 0,
       skipReason: `daily_llm_call_cap:${used}/${input.dailyCallCap}`,

@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { solanaRpc, isSolanaRpcError } from "@/lib/solana/rpc.server";
 import { getQuote, JupiterQuoteError, SOL_MINT } from "./jupiter.server";
 import { blockedToken2022Extensions, computeHolderConcentration, parseMintAccount } from "./rugcheck";
+import { PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddress } from "@solana/spl-token";
 import type { MemeCandidate } from "./scanner.server";
 import type { MemeSettings } from "./engine.server";
 
@@ -107,6 +109,20 @@ export async function checkMemecoinRug(db: DB, candidate: MemeCandidate, setting
       ),
     ]);
     const excluded = new Set<string>(candidate.poolAddress ? [candidate.poolAddress] : []);
+    if (candidate.poolAddress) {
+      try {
+        // Pump bonding curves and identifiable pool owners commonly hold the
+        // inventory in an associated token account rather than at the pool
+        // state address itself. Exclude both when the address is derivable.
+        excluded.add((await getAssociatedTokenAddress(
+          new PublicKey(candidate.mint), new PublicKey(candidate.poolAddress), true,
+          new PublicKey(account.value.owner),
+        )).toBase58());
+        metrics.poolVaultExcluded = true;
+      } catch {
+        metrics.poolVaultExcluded = false;
+      }
+    }
     const concentration = computeHolderConcentration(largest?.value ?? [], supply.value.amount, excluded);
     metrics.top1HolderPct = concentration.top1Share * 100;
     metrics.top10HolderPct = concentration.top10Share * 100;

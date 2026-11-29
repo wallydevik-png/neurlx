@@ -16,6 +16,10 @@ export const Route = createFileRoute("/_authenticated/memecoin")({
     meta: [
       { title: "Memecoin Sniper — NeurlX" },
       { name: "description", content: "Autonomous Solana memecoin sniping with liquidity, momentum and rug-risk screening." },
+      { property: "og:title", content: "Memecoin Sniper — NeurlX" },
+      { property: "og:description", content: "Screen Solana memecoins with on-chain rug checks and guarded vault execution." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
     ],
   }),

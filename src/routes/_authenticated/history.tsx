@@ -7,7 +7,17 @@ import { getAuditLog, listOrders, listPositions, listTradeDebates } from "@/lib/
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/history")({
-  head: () => ({ meta: [{ title: "History — NeurlX" }, { name: "robots", content: "noindex" }] }),
+  head: () => ({
+    meta: [
+      { title: "History & AI Trade Reviews — NeurlX" },
+      { name: "description", content: "Complete trade journal, order book, immutable audit log, and post-approval AI review transcripts." },
+      { property: "og:title", content: "History & AI Trade Reviews — NeurlX" },
+      { property: "og:description", content: "Inspect trade outcomes, execution records, and AI debate audit transcripts." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+      { name: "robots", content: "noindex" },
+    ],
+  }),
   component: History,
 });
 
