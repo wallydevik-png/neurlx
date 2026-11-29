@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { solanaRpc, isSolanaRpcError } from "@/lib/solana/rpc.server";
 import { getQuote, JupiterQuoteError, SOL_MINT } from "./jupiter.server";
 import { blockedToken2022Extensions, computeHolderConcentration, parseMintAccount } from "./rugcheck";
-import type { MemeCandidate, MemeSettings } from "./engine.server";
+import type { MemeCandidate } from "./scanner.server";
+import type { MemeSettings } from "./engine.server";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB = SupabaseClient<any, any, any>;

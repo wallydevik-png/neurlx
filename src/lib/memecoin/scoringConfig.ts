@@ -39,7 +39,9 @@ export function sanitizeScoringConfig(value: unknown, fallback: MemeScoringConfi
   const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
   const output = { ...fallback };
   for (const key of SCORING_CONFIG_KEYS) {
-    const candidate = Number(input[key]);
+    const raw = input[key];
+    if (raw == null || raw === "") continue;
+    const candidate = Number(raw);
     if (Number.isFinite(candidate) && Math.abs(candidate) <= 1_000_000_000_000) output[key] = candidate;
   }
   output.snipe_threshold = Math.max(0, Math.min(100, output.snipe_threshold));

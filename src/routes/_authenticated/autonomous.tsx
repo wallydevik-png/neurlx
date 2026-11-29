@@ -52,6 +52,10 @@ function AutonomousPage() {
     autonomous_default_connection_id: null as string | null,
     trade_volume_mode: "auto" as "auto" | "fixed",
     fixed_trade_volume: 0.01,
+    consecutive_loss_limit: 3,
+    cooldown_minutes: 120,
+    llm_debate_enabled: false,
+    llm_debate_daily_call_cap: 30,
   });
 
   useEffect(() => {
@@ -67,6 +71,10 @@ function AutonomousPage() {
         autonomous_default_connection_id: data.settings.autonomous_default_connection_id ?? null,
         trade_volume_mode: (data.settings.trade_volume_mode as "auto" | "fixed" | null) ?? "auto",
         fixed_trade_volume: Number(data.settings.fixed_trade_volume ?? 0.01),
+        consecutive_loss_limit: Number(data.settings.consecutive_loss_limit ?? 3),
+        cooldown_minutes: Number(data.settings.cooldown_minutes ?? 120),
+        llm_debate_enabled: Boolean(data.settings.llm_debate_enabled ?? false),
+        llm_debate_daily_call_cap: Number(data.settings.llm_debate_daily_call_cap ?? 30),
       });
     }
   }, [data?.settings]);
@@ -205,6 +213,35 @@ function AutonomousPage() {
                   onChange={e => setForm(f => ({ ...f, autonomous_max_consecutive_losses: Number(e.target.value) }))} />
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Loss-streak limit</Label>
+                  <Input type="number" min={1} max={20} value={form.consecutive_loss_limit}
+                    onChange={e => setForm(f => ({ ...f, consecutive_loss_limit: Number(e.target.value) }))} />
+                </div>
+                <div>
+                  <Label>New-entry cooldown (minutes)</Label>
+                  <Input type="number" min={1} max={10080} value={form.cooldown_minutes}
+                    onChange={e => setForm(f => ({ ...f, cooldown_minutes: Number(e.target.value) }))} />
+                </div>
+              </div>
+
+              <div className="border-t pt-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label>Post-approval AI debate</Label>
+                    <p className="text-xs text-muted-foreground">Bull, bear, and risk reviews may only reduce or veto. Errors preserve the committee decision.</p>
+                  </div>
+                  <Switch checked={form.llm_debate_enabled}
+                    onCheckedChange={v => setForm(f => ({ ...f, llm_debate_enabled: v }))} />
+                </div>
+                <div>
+                  <Label>Daily AI review call cap</Label>
+                  <Input type="number" min={0} max={300} value={form.llm_debate_daily_call_cap}
+                    onChange={e => setForm(f => ({ ...f, llm_debate_daily_call_cap: Number(e.target.value) }))} />
+                </div>
+              </div>
+
               <div className="border-t pt-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
@@ -268,6 +305,10 @@ function AutonomousPage() {
                   : <span className="text-emerald-500">closed</span>} />
               <Row label="Enforced cooldown"
                 value={`${data?.settings?.autonomous_cooldown_seconds ?? "—"}s (from database)`} />
+              <Row label="Loss-streak entry pause"
+                value={data?.lossSafety?.cooldown_until && new Date(data.lossSafety.cooldown_until) > new Date()
+                  ? <span className="text-destructive">until {new Date(data.lossSafety.cooldown_until).toLocaleString()}</span>
+                  : <span className="text-emerald-500">clear</span>} />
               <Row label="Last run" value={data?.settings?.autonomous_last_run_at
                 ? new Date(data.settings.autonomous_last_run_at).toLocaleString() : "never"} />
               <Row label="Live enabled"

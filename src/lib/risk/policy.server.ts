@@ -11,6 +11,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchCandles } from "@/lib/marketdata/service.server";
 import { correlation } from "@/lib/analysis/institutional";
+import { evaluateLossStreakAfterClose, isLossCooldownActive } from "./lossStreak";
 
 export const RISK_FLOOR = 0.0025;
 export const RISK_CEILING = 0.01;
@@ -80,7 +81,7 @@ export async function loadPolicy(
     .eq("status", "closed").gte("closed_at", dayStart);
   let weekQuery = supabase.from("positions").select("realized_pnl").eq("user_id", userId)
     .eq("status", "closed").gte("closed_at", weekStart);
-  let recentQuery = supabase.from("positions").select("realized_pnl, closed_at").eq("user_id", userId)
+  let recentQuery = supabase.from("positions").select("id, realized_pnl, closed_at").eq("user_id", userId)
     .eq("status", "closed").order("closed_at", { ascending: false }).limit(10);
   let openQuery = supabase.from("positions").select("id").eq("user_id", userId).eq("status", "open");
   if (connectionId) {
@@ -154,24 +155,61 @@ export async function loadPolicy(
     blocks.push(`Account drawdown ${totalDrawdownPct.toFixed(2)}% reached the ${limits.accountPct}% hard limit — autonomous trading disabled.`);
   }
 
-  // Consecutive-loss recovery pause.
-  let recoveryPauseUntil: string | null = settings?.recovery_pause_until ?? null;
+  // Consecutive-loss recovery pauses. Existing 1h/24h protections remain in
+  // force; the configurable 2h-equivalent guard is additive and cannot weaken
+  // them. Each close is processed once so an expired pause cannot re-arm on
+  // the same historical losing streak.
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { data: lossSafety } = await supabaseAdmin.from("broker_loss_safety_state")
+    .select("*").eq("user_id", userId).maybeSingle();
+  const newestCloseId = recent?.[0]?.id as string | undefined;
   const now = Date.now();
-  if (consecutiveLosses >= 5) {
-    const until = new Date(now + 24 * 3600_000).toISOString();
-    if (!recoveryPauseUntil || Date.parse(recoveryPauseUntil) < now) {
-      recoveryPauseUntil = until;
-      await supabase.from("automation_settings").update({ recovery_pause_until: until }).eq("user_id", userId);
+
+  let configuredCooldownUntil: string | null = lossSafety?.cooldown_until ?? null;
+  if (newestCloseId && lossSafety?.last_close_id !== newestCloseId) {
+    const streak = evaluateLossStreakAfterClose((recent ?? []).map(row => ({
+      pnl: Number(row.realized_pnl ?? 0), closedAt: row.closed_at,
+    })), {
+      consecutiveLossLimit: Number(settings?.consecutive_loss_limit ?? 3),
+      cooldownMinutes: Number(settings?.cooldown_minutes ?? 120),
+    });
+    configuredCooldownUntil = streak.triggered
+      ? new Date(now + Math.max(1, Number(settings?.cooldown_minutes ?? 120)) * 60_000).toISOString()
+      : null;
+    await supabaseAdmin.from("broker_loss_safety_state").upsert({
+      user_id: userId, last_close_id: newestCloseId, cooldown_until: configuredCooldownUntil,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  if (isLossCooldownActive(configuredCooldownUntil, new Date(now))) {
+    blocks.push(`Loss-streak cooldown after ${consecutiveLosses} consecutive losses — resumes ${new Date(configuredCooldownUntil!).toUTCString()}.`);
+  }
+
+  let recoveryPauseUntil: string | null = settings?.recovery_pause_until ?? null;
+  const newRecoveryClose = Boolean(newestCloseId && lossSafety?.recovery_last_close_id !== newestCloseId);
+  let recoveryUntilToStore: string | null | undefined;
+  if (consecutiveLosses >= 5 && newRecoveryClose) {
+    recoveryUntilToStore = new Date(now + 24 * 3600_000).toISOString();
+  } else if (consecutiveLosses >= 3 && newRecoveryClose) {
+    recoveryUntilToStore = new Date(now + 3600_000).toISOString();
+  }
+  if (newestCloseId && newRecoveryClose) {
+    if (recoveryUntilToStore) recoveryPauseUntil = recoveryUntilToStore;
+    else if (!isLossCooldownActive(recoveryPauseUntil, new Date(now))) recoveryPauseUntil = null;
+    if (recoveryUntilToStore) {
+      await supabase.from("automation_settings").update({ recovery_pause_until: recoveryUntilToStore }).eq("user_id", userId);
     }
-  } else if (consecutiveLosses >= 3) {
-    const until = new Date(now + 3600_000).toISOString();
-    if (!recoveryPauseUntil || Date.parse(recoveryPauseUntil) < now) {
-      recoveryPauseUntil = until;
-      await supabase.from("automation_settings").update({ recovery_pause_until: until }).eq("user_id", userId);
-    }
+    await supabaseAdmin.from("broker_loss_safety_state").upsert({
+      user_id: userId, recovery_last_close_id: newestCloseId,
+      updated_at: new Date().toISOString(),
+    });
   }
   if (recoveryPauseUntil && Date.parse(recoveryPauseUntil) > now) {
     blocks.push(`Recovery pause after ${consecutiveLosses} consecutive losses — resumes ${new Date(recoveryPauseUntil).toUTCString()}.`);
+  }
+  if (configuredCooldownUntil && isLossCooldownActive(configuredCooldownUntil, new Date(now))
+      && (!recoveryPauseUntil || Date.parse(configuredCooldownUntil) > Date.parse(recoveryPauseUntil))) {
+    recoveryPauseUntil = configuredCooldownUntil;
   }
 
   const capitalPreservation = totalDrawdownPct >= 10;

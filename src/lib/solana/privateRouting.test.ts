@@ -29,14 +29,17 @@ describe("private signed-transaction routing", () => {
   it("submits the exact guarded bytes privately without rebuilding them", async () => {
     process.env["SOLANA_PRIVATE_RPC_URL"] = "https://private.test/?api-key=private-secret";
     process.env["SOLANA_PRIVATE_RPC_API_KEY"] = "private-secret";
-    const fetchSpy = vi.fn(async () => Response.json({ result: "private-signature" }));
+    let requestBody = "";
+    const fetchSpy = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      requestBody = String(init?.body);
+      return Response.json({ result: "private-signature" });
+    });
     vi.stubGlobal("fetch", fetchSpy);
     const result = await submitSignedTransaction(SIGNED_BYTES, "private", 1000);
     expect(result).toEqual({ signature: "private-signature", route: "private" });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const init = fetchSpy.mock.calls[0]?.[1];
-    expect(JSON.stringify(init?.body)).toContain(SIGNED_BYTES);
-    expect(init?.body).toBe(JSON.stringify({
+    expect(requestBody).toContain(SIGNED_BYTES);
+    expect(requestBody).toBe(JSON.stringify({
       jsonrpc: "2.0", id: 1, method: "sendTransaction",
       params: [SIGNED_BYTES, { encoding: "base64", maxRetries: 3, preflightCommitment: "confirmed" }],
     }));
@@ -58,12 +61,16 @@ describe("private signed-transaction routing", () => {
   });
 
   it("uses standard only when private is unconfigured or mode is standard", async () => {
-    const fetchSpy = vi.fn(async () => Response.json({ result: "standard-signature" }));
+    const urls: unknown[] = [];
+    const fetchSpy = vi.fn(async (input: unknown) => {
+      urls.push(input);
+      return Response.json({ result: "standard-signature" });
+    });
     vi.stubGlobal("fetch", fetchSpy);
     expect((await submitSignedTransaction(SIGNED_BYTES, "private")).route).toBe("standard");
     expect((await submitSignedTransaction(SIGNED_BYTES, "standard")).route).toBe("standard");
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(String(fetchSpy.mock.calls[0]?.[0])).not.toContain("private.test");
+    expect(String(urls[0])).not.toContain("private.test");
   });
 
   it("rejects an invalid tip cap without sending anything", async () => {

@@ -286,11 +286,18 @@ async function runAutonomousCycleCore(
   // 3. Autonomous consecutive-loss breaker (stateless — query last N closes)
   const maxLosses = settings.autonomous_max_consecutive_losses ?? 3;
   const { data: recentCloses } = await supabase.from("positions")
-    .select("realized_pnl,closed_at")
+    .select("id,realized_pnl,closed_at")
     .eq("user_id", userId).eq("status", "closed")
     .order("closed_at", { ascending: false }).limit(maxLosses);
+  const { data: lossSafety } = await supabase.from("broker_loss_safety_state")
+    .select("autonomous_last_close_id").eq("user_id", userId).maybeSingle();
+  const newestLossCloseId = recentCloses?.[0]?.id as string | undefined;
   if (recentCloses && recentCloses.length >= maxLosses
-      && recentCloses.every(p => Number(p.realized_pnl ?? 0) < 0)) {
+      && recentCloses.every(p => Number(p.realized_pnl ?? 0) < 0)
+      && newestLossCloseId && lossSafety?.autonomous_last_close_id !== newestLossCloseId) {
+    await supabase.from("broker_loss_safety_state").upsert({
+      user_id: userId, autonomous_last_close_id: newestLossCloseId, updated_at: new Date().toISOString(),
+    });
     await supabase.from("automation_settings").update({
       autonomous_consecutive_losses: recentCloses.length,
       live_kill_until: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
@@ -1139,6 +1146,37 @@ async function runAutonomousCycleCore(
       errors.push(`sizing:${sig.symbol}:fixed_volume=${fixedVolume}`);
     }
 
+    // Optional post-committee LLM debate. It can only preserve/reduce the
+    // already-approved size or veto; fixed sizing cannot overwrite it below.
+    let tradeDebateId: string | null = null;
+    if (settings.llm_debate_enabled) {
+      const { runTradeDebate } = await import("@/lib/trading/debate.server");
+      const debate = await runTradeDebate(supabase, {
+        userId, signalId: sig.id, symbol: sig.symbol, committeeSize: execQty,
+        enabled: true, dailyCallCap: Number(settings.llm_debate_daily_call_cap ?? 30),
+        context: {
+          side, entry, stopLoss: execStop, takeProfit: execTp,
+          indicators: sig.indicators ?? {},
+          confidence: entryEval?.confidence ?? Number(sig.confidence),
+          higherTimeframe: entryEval?.regime ?? sig.market_regime,
+          intelligence: entryEval?.reasoning ?? sig.reasoning,
+          exposure: pmCtx ? {
+            equity: pmCtx.equity, drawdownPct: pmCtx.drawdownPct,
+            mode: pmCtx.mode, constraints: pmCtx.constraints,
+          } : null,
+        },
+      });
+      tradeDebateId = debate.id;
+      errors.push(`llm_debate:${sig.symbol}:${debate.status}:${debate.decision.verdict}:${debate.skipReason ?? "complete"}`);
+      if (!debate.decision.approved || !(debate.decision.size > 0)) {
+        bump(rejectReasons, "llm_debate:veto"); rejected++;
+        gateOut(sig.symbol, "llm_debate", debate.decision.verdict);
+        await supabase.from("signals").update({ status: "rejected", resolved_at: new Date().toISOString() }).eq("id", sig.id);
+        continue;
+      }
+      execQty = Math.min(execQty, debate.decision.size);
+    }
+
     // ---------------------------------------------------------------
     // Stage 4 — Risk Engine.
     // ---------------------------------------------------------------
@@ -1290,6 +1328,8 @@ async function runAutonomousCycleCore(
         await supabase.from("orders").update({ position_id: positionId })
           .eq("id", result.orderId);
       }
+      const { linkTradeDebate } = await import("@/lib/trading/debate.server");
+      await linkTradeDebate(supabase, tradeDebateId, result.orderId, positionId);
       if (paperAcct) {
 
         if (!result.isLive) {
@@ -1459,6 +1499,10 @@ const AutonomousSettingsSchema = z.object({
   autonomous_default_connection_id: z.string().uuid().nullable(),
   trade_volume_mode: z.enum(["auto", "fixed"]).optional(),
   fixed_trade_volume: z.number().min(0.001).max(1000).optional(),
+  consecutive_loss_limit: z.number().int().min(1).max(20),
+  cooldown_minutes: z.number().int().min(1).max(10080),
+  llm_debate_enabled: z.boolean(),
+  llm_debate_daily_call_cap: z.number().int().min(0).max(300),
 });
  
 export const updateAutonomousSettings = createServerFn({ method: "POST" })
@@ -1489,6 +1533,10 @@ export const updateAutonomousSettings = createServerFn({ method: "POST" })
       autonomous_default_connection_id: data.autonomous_default_connection_id,
       ...(data.trade_volume_mode ? { trade_volume_mode: data.trade_volume_mode } : {}),
       ...(data.fixed_trade_volume !== undefined ? { fixed_trade_volume: data.fixed_trade_volume } : {}),
+      consecutive_loss_limit: data.consecutive_loss_limit,
+      cooldown_minutes: data.cooldown_minutes,
+      llm_debate_enabled: data.llm_debate_enabled,
+      llm_debate_daily_call_cap: data.llm_debate_daily_call_cap,
     }).eq("user_id", context.userId);
     await context.supabase.from("audit_log").insert({
       user_id: context.userId, action: "autonomous.settings_update",
@@ -1518,8 +1566,12 @@ export const getAutonomousStatus = createServerFn({ method: "GET" })
       loadRejectionBreakdown(context.supabase, context.userId, 7),
       loadHtfSeverityBreakdown(context.supabase, context.userId, 7),
     ]);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: lossSafety } = await supabaseAdmin.from("broker_loss_safety_state")
+      .select("cooldown_until,last_close_id").eq("user_id", context.userId).maybeSingle();
     return {
       settings: settingsRes.data,
+      lossSafety,
       runs: runsRes.data ?? [],
       openPositions: openRes.count ?? 0,
       connections: connsRes.data ?? [],

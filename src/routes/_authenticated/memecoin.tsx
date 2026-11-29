@@ -42,6 +42,9 @@ function MemecoinDesk() {
     enabled: false, autotrade: false, buy_amount_sol: 0.05, max_open_positions: 3,
     take_profit_pct: 60, stop_loss_pct: 25, trailing_stop_pct: 20,
     min_liquidity_usd: 25000, min_score: 70, slippage_bps: 300, max_daily_loss_sol: 0.25,
+    rugcheck_enabled: true, rugcheck_top1_max_pct: 20, rugcheck_top10_max_pct: 50,
+    rugcheck_roundtrip_loss_max_pct: 25, submission_mode: "standard" as "standard" | "private",
+    private_max_tip_lamports: 0, consecutive_loss_limit: 3, cooldown_minutes: 120,
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [walletSecret, setWalletSecret] = useState("");
@@ -236,7 +239,27 @@ function MemecoinDesk() {
           <Num label="Min AI score (0–100)" value={form.min_score} onChange={v => setForm(f => ({ ...f, min_score: v }))} />
           <Num label="Slippage (bps)" step={50} value={form.slippage_bps} onChange={v => setForm(f => ({ ...f, slippage_bps: v }))} />
           <Num label="Daily loss cap (SOL)" step={0.05} value={form.max_daily_loss_sol} onChange={v => setForm(f => ({ ...f, max_daily_loss_sol: v }))} />
+          <Num label="Loss-streak limit" value={form.consecutive_loss_limit} onChange={v => setForm(f => ({ ...f, consecutive_loss_limit: v }))} />
+          <Num label="Entry cooldown (minutes)" value={form.cooldown_minutes} onChange={v => setForm(f => ({ ...f, cooldown_minutes: v }))} />
+          <Num label="Max top-1 holder (%)" value={form.rugcheck_top1_max_pct} onChange={v => setForm(f => ({ ...f, rugcheck_top1_max_pct: v }))} />
+          <Num label="Max top-10 holders (%)" value={form.rugcheck_top10_max_pct} onChange={v => setForm(f => ({ ...f, rugcheck_top10_max_pct: v }))} />
+          <Num label="Max round-trip loss (%)" value={form.rugcheck_roundtrip_loss_max_pct} onChange={v => setForm(f => ({ ...f, rugcheck_roundtrip_loss_max_pct: v }))} />
+          <Num label="Private max tip (lamports)" value={form.private_max_tip_lamports} onChange={v => setForm(f => ({ ...f, private_max_tip_lamports: v }))} />
+          <Toggle label="On-chain rug checks" desc="Verify authorities, Token-2022 extensions, holder concentration and a sell route before every buy."
+            value={form.rugcheck_enabled} onChange={v => setForm(f => ({ ...f, rugcheck_enabled: v }))} />
+          <div>
+            <label className="text-xs font-mono uppercase text-muted-foreground">Submission route</label>
+            <select value={form.submission_mode} onChange={e => setForm(f => ({ ...f, submission_mode: e.target.value as "standard" | "private" }))}
+              className="mt-1 w-full rounded-md bg-input border border-border px-3 py-2 text-sm outline-none focus:border-primary">
+              <option value="standard">Standard RPC (default)</option>
+              <option value="private">Private, fallback to standard</option>
+            </select>
+            <p className="mt-1 text-xs text-muted-foreground">The exact guarded and signed transaction is sent unchanged. The tip cap is reserved with trade costs.</p>
+          </div>
         </div>
+        {data?.lossSafety?.cooldown_until && new Date(data.lossSafety.cooldown_until) > new Date() && (
+          <p className="mt-4 text-sm text-warning">New entries paused after consecutive losses until {new Date(data.lossSafety.cooldown_until).toLocaleString()}. Exits and stops remain active.</p>
+        )}
         <div className="mt-5 flex flex-wrap gap-2">
           <button onClick={save} disabled={busy === "save"}
             className="rounded-md bg-primary px-5 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">Save settings</button>
@@ -288,6 +311,11 @@ function MemecoinDesk() {
               </div>
               {Array.isArray(s.risk_flags) && s.risk_flags.length > 0 && (
                 <p className="mt-2 text-[11px] text-warning">{(s.risk_flags as string[]).join(" · ")}</p>
+              )}
+              {s.rug_check && (
+                <p className={`mt-2 text-[11px] ${s.rug_check.passed ? "text-success" : "text-destructive"}`}>
+                  Rug check {s.rug_check.passed ? "passed" : `failed: ${(s.rug_check.failures ?? []).join(", ")}`}
+                </p>
               )}
             </div>
           ))}

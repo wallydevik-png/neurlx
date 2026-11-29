@@ -12,13 +12,14 @@ export const getMemecoinDesk = createServerFn({ method: "GET" })
     // The wallet row is deliberately unreadable under RLS (it holds the
     // encrypted secret), so read it server-side and return only safe fields.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const [{ data: wallet }, { data: signals }, { data: positions }, { data: roles }] = await Promise.all([
+    const [{ data: wallet }, { data: signals }, { data: positions }, { data: roles }, { data: lossSafety }] = await Promise.all([
       supabaseAdmin.from("memecoin_wallets").select("public_key,phantom_address,label,encrypted_secret,updated_at")
         .eq("user_id", userId).maybeSingle(),
       supabase.from("memecoin_signals").select("*").order("created_at", { ascending: false }).limit(60),
       supabase.from("memecoin_positions").select("*").eq("user_id", userId)
         .order("opened_at", { ascending: false }).limit(50),
       supabase.from("user_roles").select("role").eq("user_id", userId),
+      supabaseAdmin.from("memecoin_safety_state").select("cooldown_until,last_close_id").eq("user_id", userId).maybeSingle(),
     ]);
 
     // De-duplicate the feed to the newest row per mint.
@@ -56,6 +57,7 @@ export const getMemecoinDesk = createServerFn({ method: "GET" })
 
     return {
       settings,
+      lossSafety,
       vault: {
         address: vaultWallet.publicKey,
         sol: balances.sol,
@@ -91,19 +93,39 @@ export const getMemecoinDesk = createServerFn({ method: "GET" })
 /** Update sniper controls. */
 export const updateMemecoinSettings = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: Record<string, number | boolean>) => d)
+  .inputValidator((d: Record<string, number | boolean | string>) => d)
   .handler(async ({ data, context }) => {
     const numeric = [
       "buy_amount_sol", "max_open_positions", "take_profit_pct", "stop_loss_pct",
       "trailing_stop_pct", "min_liquidity_usd", "min_score", "slippage_bps", "max_daily_loss_sol",
+      "rugcheck_top1_max_pct", "rugcheck_top10_max_pct", "rugcheck_roundtrip_loss_max_pct",
+      "private_max_tip_lamports", "consecutive_loss_limit", "cooldown_minutes",
     ];
-    const patch: Record<string, number | boolean> = {};
+    const patch: Record<string, number | boolean | string> = {};
     for (const [k, v] of Object.entries(data)) {
-      if (k === "enabled" || k === "autotrade") patch[k] = Boolean(v);
-      else if (numeric.includes(k)) patch[k] = Number(v);
+      if (k === "enabled" || k === "autotrade" || k === "rugcheck_enabled") patch[k] = Boolean(v);
+      else if (k === "submission_mode") {
+        if (v !== "standard" && v !== "private") throw new Error("Invalid submission mode");
+        patch[k] = v;
+      } else if (numeric.includes(k)) {
+        const value = Number(v);
+        if (!Number.isFinite(value)) throw new Error(`Invalid numeric setting: ${k}`);
+        patch[k] = value;
+      }
     }
-    await context.supabase.from("memecoin_settings")
+    const bounded = (key: string, min: number, max: number) => {
+      const value = patch[key];
+      if (typeof value === "number" && (value < min || value > max)) throw new Error(`${key} must be between ${min} and ${max}`);
+    };
+    bounded("rugcheck_top1_max_pct", 0.01, 100);
+    bounded("rugcheck_top10_max_pct", 0.01, 100);
+    bounded("rugcheck_roundtrip_loss_max_pct", 0, 100);
+    bounded("private_max_tip_lamports", 0, 100_000_000);
+    bounded("consecutive_loss_limit", 1, 20);
+    bounded("cooldown_minutes", 1, 10080);
+    const { error } = await context.supabase.from("memecoin_settings")
       .upsert({ user_id: context.userId, ...patch }, { onConflict: "user_id" });
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
 

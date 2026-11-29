@@ -136,7 +136,7 @@ async function lossCooldownUntil(db: DB, userId: string): Promise<string | null>
   const { data, error } = await db.from("memecoin_safety_state").select("cooldown_until")
     .eq("user_id", userId).maybeSingle();
   if (error) throw new Error(`Loss-streak safety state unavailable: ${error.message}`);
-  return isLossCooldownActive(data?.cooldown_until) ? data.cooldown_until as string : null;
+  return data?.cooldown_until && isLossCooldownActive(data.cooldown_until) ? data.cooldown_until as string : null;
 }
 
 async function updateLossCooldownAfterClose(db: DB, userId: string, settings: MemeSettings): Promise<void> {
@@ -152,7 +152,7 @@ async function updateLossCooldownAfterClose(db: DB, userId: string, settings: Me
   })), { consecutiveLossLimit: settings.consecutive_loss_limit, cooldownMinutes: settings.cooldown_minutes });
   const cooldownUntil = streak.triggered
     ? new Date(Date.now() + Math.max(1, settings.cooldown_minutes) * 60_000).toISOString()
-    : (isLossCooldownActive(state?.cooldown_until) ? state.cooldown_until as string : null);
+    : (state?.cooldown_until && isLossCooldownActive(state.cooldown_until) ? state.cooldown_until as string : null);
   await db.from("memecoin_safety_state").upsert({
     user_id: userId,
     last_close_id: latest.id,

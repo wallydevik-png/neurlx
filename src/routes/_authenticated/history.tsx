@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { AppShell, PageHeader, fmtUsd, fmtNum } from "@/components/AppShell";
-import { getAuditLog, listOrders, listPositions } from "@/lib/trading.functions";
+import { getAuditLog, listOrders, listPositions, listTradeDebates } from "@/lib/trading.functions";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/history")({
   head: () => ({ meta: [{ title: "History — NeurlX" }, { name: "robots", content: "noindex" }] }),
@@ -13,10 +15,15 @@ function History() {
   const ordersFn = useServerFn(listOrders);
   const posFn = useServerFn(listPositions);
   const auditFn = useServerFn(getAuditLog);
+  const debatesFn = useServerFn(listTradeDebates);
+  const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null);
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => ordersFn() });
   const { data: positions = [] } = useQuery({ queryKey: ["positions"], queryFn: () => posFn() });
   const { data: audit = [] } = useQuery({ queryKey: ["audit"], queryFn: () => auditFn() });
+  const { data: debates = [] } = useQuery({ queryKey: ["trade-debates"], queryFn: () => debatesFn() });
   const closed = positions.filter(p => p.status === "closed");
+  const selectedPosition = closed.find(position => position.id === selectedPositionId) ?? null;
+  const selectedDebates = debates.filter(debate => debate.position_id === selectedPositionId);
 
   return (
     <AppShell>
@@ -28,12 +35,12 @@ function History() {
           <table className="w-full text-sm">
             <thead className="text-[10px] font-mono uppercase text-muted-foreground bg-secondary/40">
               <tr>
-                <Th>Closed</Th><Th>Symbol</Th><Th>Side</Th><Th>Qty</Th><Th>Entry</Th><Th>Exit</Th><Th>P&L</Th><Th>Reason</Th>
+                <Th>Closed</Th><Th>Symbol</Th><Th>Side</Th><Th>Qty</Th><Th>Entry</Th><Th>Exit</Th><Th>P&L</Th><Th>Reason</Th><Th>Review</Th>
               </tr>
             </thead>
             <tbody>
               {closed.length === 0 ? (
-                <tr><td colSpan={8} className="text-center text-muted-foreground p-6">No closed trades yet.</td></tr>
+                <tr><td colSpan={9} className="text-center text-muted-foreground p-6">No closed trades yet.</td></tr>
               ) : closed.map(p => (
                 <tr key={p.id} className="border-t border-border">
                   <Td className="text-muted-foreground">{p.closed_at ? new Date(p.closed_at).toLocaleString() : "—"}</Td>
@@ -46,12 +53,44 @@ function History() {
                     {fmtUsd(p.realized_pnl)}
                   </Td>
                   <Td className="text-xs text-muted-foreground">{p.exit_reason}</Td>
+                  <Td><Button variant="outline" size="sm" onClick={() => setSelectedPositionId(p.id)}>Detail</Button></Td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
+
+      {selectedPosition && (
+        <section className="mt-4 panel p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-semibold">Trade detail · {selectedPosition.symbol}</h2>
+            <Button variant="ghost" size="sm" onClick={() => setSelectedPositionId(null)}>Close</Button>
+          </div>
+          <p className="mt-2 text-sm text-muted-foreground">Post-committee AI reviews are audit records only; they cannot originate or enlarge a trade.</p>
+          {!selectedDebates.length && <p className="mt-4 text-sm text-muted-foreground">No AI debate was recorded for this trade.</p>}
+          <div className="mt-4 space-y-3">
+            {selectedDebates.map(debate => {
+              const transcript = debate.transcripts as { analyses?: Array<{ role: string; verdict: string; sizeMultiplier: number; reason: string }> };
+              return (
+                <div key={debate.id} className="rounded-lg border border-border p-4">
+                  <div className="text-sm"><span className="font-mono uppercase">{debate.status} · {debate.verdict}</span> · size {fmtNum(debate.committee_size, 8)} → {fmtNum(debate.final_size, 8)}</div>
+                  {debate.skip_reason && <p className="mt-2 text-xs text-warning">{debate.skip_reason}</p>}
+                  <div className="mt-3 grid gap-3 md:grid-cols-3">
+                    {(transcript?.analyses ?? []).map(analysis => (
+                      <div key={analysis.role} className="rounded bg-secondary/40 p-3">
+                        <div className="text-xs font-mono uppercase">{analysis.role.replace("_", " ")} · {analysis.verdict}</div>
+                        <p className="mt-2 text-xs text-muted-foreground">{analysis.reason}</p>
+                        <div className="mt-2 text-xs">size multiplier {analysis.sizeMultiplier}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="mt-8">
         <h2 className="text-sm font-mono uppercase text-muted-foreground mb-3">Order book ({orders.length})</h2>

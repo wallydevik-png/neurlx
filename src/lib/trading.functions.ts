@@ -107,6 +107,14 @@ export const listOrders = createServerFn({ method: "GET" })
     return data ?? [];
   });
 
+export const listTradeDebates = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data } = await context.supabase.from("trade_debates").select("*")
+      .eq("user_id", context.userId).order("created_at", { ascending: false }).limit(100);
+    return data ?? [];
+  });
+
 export const listSignals = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
