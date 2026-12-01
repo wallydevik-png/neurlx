@@ -289,13 +289,14 @@ async function runAutonomousCycleCore(
     .select("id,realized_pnl,closed_at")
     .eq("user_id", userId).eq("status", "closed")
     .order("closed_at", { ascending: false }).limit(maxLosses);
-  const { data: lossSafety } = await supabase.from("broker_loss_safety_state")
+  const { supabaseAdmin: lossSafetyAdmin } = await import("@/integrations/supabase/client.server");
+  const { data: lossSafety } = await lossSafetyAdmin.from("broker_loss_safety_state")
     .select("autonomous_last_close_id").eq("user_id", userId).maybeSingle();
   const newestLossCloseId = recentCloses?.[0]?.id as string | undefined;
   if (recentCloses && recentCloses.length >= maxLosses
       && recentCloses.every(p => Number(p.realized_pnl ?? 0) < 0)
       && newestLossCloseId && lossSafety?.autonomous_last_close_id !== newestLossCloseId) {
-    await supabase.from("broker_loss_safety_state").upsert({
+    await lossSafetyAdmin.from("broker_loss_safety_state").upsert({
       user_id: userId, autonomous_last_close_id: newestLossCloseId, updated_at: new Date().toISOString(),
     });
     await supabase.from("automation_settings").update({

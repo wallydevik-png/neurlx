@@ -333,6 +333,8 @@ export type Database = {
           autonomous_max_open_positions: number
           autonomous_min_confidence: number
           capital_preservation_active: boolean
+          consecutive_loss_limit: number
+          cooldown_minutes: number
           daily_profit_target: number
           drawdown_lock_active: boolean
           equity_high_water: number
@@ -348,6 +350,8 @@ export type Database = {
           live_max_notional_per_order: number
           live_rejected_today: number
           live_trading_enabled: boolean
+          llm_debate_daily_call_cap: number
+          llm_debate_enabled: boolean
           margin_pause_active: boolean
           max_account_drawdown_pct: number
           max_correlated_risk_pct: number
@@ -393,6 +397,8 @@ export type Database = {
           autonomous_max_open_positions?: number
           autonomous_min_confidence?: number
           capital_preservation_active?: boolean
+          consecutive_loss_limit?: number
+          cooldown_minutes?: number
           daily_profit_target?: number
           drawdown_lock_active?: boolean
           equity_high_water?: number
@@ -408,6 +414,8 @@ export type Database = {
           live_max_notional_per_order?: number
           live_rejected_today?: number
           live_trading_enabled?: boolean
+          llm_debate_daily_call_cap?: number
+          llm_debate_enabled?: boolean
           margin_pause_active?: boolean
           max_account_drawdown_pct?: number
           max_correlated_risk_pct?: number
@@ -453,6 +461,8 @@ export type Database = {
           autonomous_max_open_positions?: number
           autonomous_min_confidence?: number
           capital_preservation_active?: boolean
+          consecutive_loss_limit?: number
+          cooldown_minutes?: number
           daily_profit_target?: number
           drawdown_lock_active?: boolean
           equity_high_water?: number
@@ -468,6 +478,8 @@ export type Database = {
           live_max_notional_per_order?: number
           live_rejected_today?: number
           live_trading_enabled?: boolean
+          llm_debate_daily_call_cap?: number
+          llm_debate_enabled?: boolean
           margin_pause_active?: boolean
           max_account_drawdown_pct?: number
           max_correlated_risk_pct?: number
@@ -697,6 +709,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      broker_loss_safety_state: {
+        Row: {
+          autonomous_last_close_id: string | null
+          cooldown_until: string | null
+          last_close_id: string | null
+          recovery_last_close_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          autonomous_last_close_id?: string | null
+          cooldown_until?: string | null
+          last_close_id?: string | null
+          recovery_last_close_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          autonomous_last_close_id?: string | null
+          cooldown_until?: string | null
+          last_close_id?: string | null
+          recovery_last_close_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       broker_trade_tickets: {
         Row: {
@@ -1652,6 +1691,24 @@ export type Database = {
         }
         Relationships: []
       }
+      memecoin_live_candidates: {
+        Row: {
+          detected_at: string
+          mint: string
+          source: string
+        }
+        Insert: {
+          detected_at?: string
+          mint: string
+          source?: string
+        }
+        Update: {
+          detected_at?: string
+          mint?: string
+          source?: string
+        }
+        Relationships: []
+      }
       memecoin_positions: {
         Row: {
           amount_sol: number
@@ -1715,18 +1772,110 @@ export type Database = {
         }
         Relationships: []
       }
+      memecoin_rugcheck_cache: {
+        Row: {
+          cache_key: string
+          checked_at: string
+          expires_at: string
+          mint: string
+          result: Json
+        }
+        Insert: {
+          cache_key: string
+          checked_at?: string
+          expires_at: string
+          mint: string
+          result: Json
+        }
+        Update: {
+          cache_key?: string
+          checked_at?: string
+          expires_at?: string
+          mint?: string
+          result?: Json
+        }
+        Relationships: []
+      }
+      memecoin_safety_state: {
+        Row: {
+          cooldown_until: string | null
+          last_close_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          cooldown_until?: string | null
+          last_close_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          cooldown_until?: string | null
+          last_close_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      memecoin_scoring_config: {
+        Row: {
+          approved_at: string
+          approved_by: string | null
+          config: Json
+          created_at: string
+          id: string
+          rolled_back_from_version: number | null
+          sample_size: number | null
+          status: string
+          suggestion_key: string | null
+          version: number
+        }
+        Insert: {
+          approved_at?: string
+          approved_by?: string | null
+          config: Json
+          created_at?: string
+          id?: string
+          rolled_back_from_version?: number | null
+          sample_size?: number | null
+          status?: string
+          suggestion_key?: string | null
+          version: number
+        }
+        Update: {
+          approved_at?: string
+          approved_by?: string | null
+          config?: Json
+          created_at?: string
+          id?: string
+          rolled_back_from_version?: number | null
+          sample_size?: number | null
+          status?: string
+          suggestion_key?: string | null
+          version?: number
+        }
+        Relationships: []
+      }
       memecoin_settings: {
         Row: {
           autotrade: boolean
           buy_amount_sol: number
+          consecutive_loss_limit: number
+          cooldown_minutes: number
           created_at: string
           enabled: boolean
           max_daily_loss_sol: number
           max_open_positions: number
           min_liquidity_usd: number
           min_score: number
+          private_max_tip_lamports: number
+          rugcheck_enabled: boolean
+          rugcheck_roundtrip_loss_max_pct: number
+          rugcheck_top1_max_pct: number
+          rugcheck_top10_max_pct: number
           slippage_bps: number
           stop_loss_pct: number
+          submission_mode: string
           take_profit_pct: number
           trailing_stop_pct: number
           updated_at: string
@@ -1735,14 +1884,22 @@ export type Database = {
         Insert: {
           autotrade?: boolean
           buy_amount_sol?: number
+          consecutive_loss_limit?: number
+          cooldown_minutes?: number
           created_at?: string
           enabled?: boolean
           max_daily_loss_sol?: number
           max_open_positions?: number
           min_liquidity_usd?: number
           min_score?: number
+          private_max_tip_lamports?: number
+          rugcheck_enabled?: boolean
+          rugcheck_roundtrip_loss_max_pct?: number
+          rugcheck_top1_max_pct?: number
+          rugcheck_top10_max_pct?: number
           slippage_bps?: number
           stop_loss_pct?: number
+          submission_mode?: string
           take_profit_pct?: number
           trailing_stop_pct?: number
           updated_at?: string
@@ -1751,18 +1908,83 @@ export type Database = {
         Update: {
           autotrade?: boolean
           buy_amount_sol?: number
+          consecutive_loss_limit?: number
+          cooldown_minutes?: number
           created_at?: string
           enabled?: boolean
           max_daily_loss_sol?: number
           max_open_positions?: number
           min_liquidity_usd?: number
           min_score?: number
+          private_max_tip_lamports?: number
+          rugcheck_enabled?: boolean
+          rugcheck_roundtrip_loss_max_pct?: number
+          rugcheck_top1_max_pct?: number
+          rugcheck_top10_max_pct?: number
           slippage_bps?: number
           stop_loss_pct?: number
+          submission_mode?: string
           take_profit_pct?: number
           trailing_stop_pct?: number
           updated_at?: string
           user_id?: string
+        }
+        Relationships: []
+      }
+      memecoin_signal_outcomes: {
+        Row: {
+          created_at: string
+          entry_reference_price: number
+          id: string
+          mint: string
+          price_15m: number | null
+          price_5m: number | null
+          price_60m: number | null
+          resolved_at: string | null
+          return_15m: number | null
+          return_5m: number | null
+          return_60m: number | null
+          risk_flags: Json
+          score: number
+          signal_id: string | null
+          status: string
+          verdict: string
+        }
+        Insert: {
+          created_at?: string
+          entry_reference_price: number
+          id?: string
+          mint: string
+          price_15m?: number | null
+          price_5m?: number | null
+          price_60m?: number | null
+          resolved_at?: string | null
+          return_15m?: number | null
+          return_5m?: number | null
+          return_60m?: number | null
+          risk_flags?: Json
+          score: number
+          signal_id?: string | null
+          status?: string
+          verdict: string
+        }
+        Update: {
+          created_at?: string
+          entry_reference_price?: number
+          id?: string
+          mint?: string
+          price_15m?: number | null
+          price_5m?: number | null
+          price_60m?: number | null
+          resolved_at?: string | null
+          return_15m?: number | null
+          return_5m?: number | null
+          return_60m?: number | null
+          risk_flags?: Json
+          score?: number
+          signal_id?: string | null
+          status?: string
+          verdict?: string
         }
         Relationships: []
       }
@@ -1779,9 +2001,11 @@ export type Database = {
           liquidity_usd: number | null
           mint: string
           name: string | null
+          pool_address: string | null
           price_usd: number | null
           reasons: Json
           risk_flags: Json
+          rug_check: Json | null
           score: number
           symbol: string
           verdict: string
@@ -1799,9 +2023,11 @@ export type Database = {
           liquidity_usd?: number | null
           mint: string
           name?: string | null
+          pool_address?: string | null
           price_usd?: number | null
           reasons?: Json
           risk_flags?: Json
+          rug_check?: Json | null
           score: number
           symbol: string
           verdict?: string
@@ -1819,9 +2045,11 @@ export type Database = {
           liquidity_usd?: number | null
           mint?: string
           name?: string | null
+          pool_address?: string | null
           price_usd?: number | null
           reasons?: Json
           risk_flags?: Json
+          rug_check?: Json | null
           score?: number
           symbol?: string
           verdict?: string
@@ -3499,6 +3727,57 @@ export type Database = {
         }
         Relationships: []
       }
+      trade_debates: {
+        Row: {
+          call_count: number
+          committee_size: number
+          created_at: string
+          final_size: number
+          id: string
+          order_id: string | null
+          position_id: string | null
+          signal_id: string | null
+          skip_reason: string | null
+          status: string
+          symbol: string
+          transcripts: Json
+          user_id: string
+          verdict: string
+        }
+        Insert: {
+          call_count?: number
+          committee_size: number
+          created_at?: string
+          final_size: number
+          id?: string
+          order_id?: string | null
+          position_id?: string | null
+          signal_id?: string | null
+          skip_reason?: string | null
+          status: string
+          symbol: string
+          transcripts?: Json
+          user_id: string
+          verdict: string
+        }
+        Update: {
+          call_count?: number
+          committee_size?: number
+          created_at?: string
+          final_size?: number
+          id?: string
+          order_id?: string | null
+          position_id?: string | null
+          signal_id?: string | null
+          skip_reason?: string | null
+          status?: string
+          symbol?: string
+          transcripts?: Json
+          user_id?: string
+          verdict?: string
+        }
+        Relationships: []
+      }
       trade_journal: {
         Row: {
           actual_outcome: string | null
@@ -4243,6 +4522,16 @@ export type Database = {
           id: string
           reserved: number
         }[]
+      }
+      create_memecoin_scoring_version: {
+        Args: {
+          _approved_by: string
+          _config: Json
+          _rollback_from_version?: number
+          _sample_size: number
+          _suggestion_key: string
+        }
+        Returns: string
       }
       has_role: {
         Args: {

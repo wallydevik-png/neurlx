@@ -122,6 +122,10 @@ function MemecoinDesk() {
   }
 
   const signals = data?.signals ?? [];
+  const rugChecks = new Map(signals.map(signal => [
+    signal.id,
+    signal.rug_check as unknown as { passed: boolean; failures?: string[] } | null,
+  ]));
   const canTrade = Boolean(data?.wallet?.hasKey);
 
   return (
@@ -316,9 +320,9 @@ function MemecoinDesk() {
               {Array.isArray(s.risk_flags) && s.risk_flags.length > 0 && (
                 <p className="mt-2 text-[11px] text-warning">{(s.risk_flags as string[]).join(" · ")}</p>
               )}
-              {s.rug_check && (
-                <p className={`mt-2 text-[11px] ${s.rug_check.passed ? "text-success" : "text-destructive"}`}>
-                  Rug check {s.rug_check.passed ? "passed" : `failed: ${(s.rug_check.failures ?? []).join(", ")}`}
+              {rugChecks.get(s.id) && (
+                <p className={`mt-2 text-[11px] ${rugChecks.get(s.id)?.passed ? "text-success" : "text-destructive"}`}>
+                  Rug check {rugChecks.get(s.id)?.passed ? "passed" : `failed: ${(rugChecks.get(s.id)?.failures ?? []).join(", ")}`}
                 </p>
               )}
             </div>

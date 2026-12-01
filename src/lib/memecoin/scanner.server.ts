@@ -197,7 +197,7 @@ export function scoreCandidate(p: DexPair, cfg: MemeScoringConfig = DEFAULT_SCOR
   else if (buySellRatio >= cfg.buy_pressure_mild) { score += cfg.buy_pressure_mild_points; reasons.push(`Mild net buying ${buySellRatio.toFixed(2)}:1`); }
   else if (buySellRatio < cfg.buy_pressure_distribution) { score -= cfg.buy_pressure_distribution_penalty; riskFlags.push(`Distribution — sellers outpacing buyers (${buySellRatio.toFixed(2)}:1)`); }
 
-  if (ageMinutes < cfg.age_bot_minutes) { score -= cfg.age_bot_penalty; riskFlags.push("Under 15 minutes old — launch-bot window, unverified liquidity"); }
+  if (ageMinutes < cfg.age_bot_minutes) { score -= cfg.age_bot_penalty; riskFlags.push(`Under ${cfg.age_bot_minutes} minutes old — launch-bot window, unverified liquidity`); }
   else if (ageMinutes <= cfg.age_momentum_max_minutes) { score += cfg.age_momentum_points; reasons.push(`Age ${ageMinutes < 60 ? `${ageMinutes}m` : `${Math.round(ageMinutes / 60)}h`} — inside the momentum window`); }
   else if (ageMinutes > cfg.age_old_minutes) { score -= cfg.age_old_penalty; riskFlags.push("Older token — momentum edge is weaker"); }
 

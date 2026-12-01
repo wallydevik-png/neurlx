@@ -93,7 +93,7 @@ export const rollbackMemecoinScoringConfig = createServerFn({ method: "POST" })
       _config: sanitizeScoringConfig(target.config),
       _approved_by: context.userId,
       _suggestion_key: "rollback",
-      _sample_size: null,
+      _sample_size: 0,
       _rollback_from_version: data.version,
     });
     if (error) throw new Error(error.message);

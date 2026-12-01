@@ -92,17 +92,29 @@ async function persistDebate(db: DB, input: TradeDebateInput, result: TradeDebat
 
 export async function runTradeDebate(db: DB, input: TradeDebateInput): Promise<TradeDebateResult> {
   if (!input.enabled) return { id: null, status: "disabled", decision: PASS(input.committeeSize), callCount: 0 };
+  // Audit rows are service-writable only. The engine reaches this module after
+  // authenticating/scoping the user; the browser never receives write grants.
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const auditDb = supabaseAdmin as DB;
   const dayStart = new Date();
   dayStart.setUTCHours(0, 0, 0, 0);
-  const { data: prior } = await db.from("trade_debates").select("call_count")
+  const { data: prior, error: priorError } = await auditDb.from("trade_debates").select("call_count")
     .eq("user_id", input.userId).gte("created_at", dayStart.toISOString());
+  if (priorError) {
+    const result: TradeDebateResult = {
+      id: null, status: "skipped", decision: PASS(input.committeeSize), callCount: 0,
+      skipReason: "daily_llm_call_cap_unavailable",
+    };
+    result.id = await persistDebate(auditDb, input, result, []);
+    return result;
+  }
   const used = (prior ?? []).reduce((sum: number, row: { call_count: number }) => sum + Number(row.call_count ?? 0), 0);
   if (!canRunDebate(used, input.dailyCallCap, ROLES.length)) {
     const result: TradeDebateResult = {
       id: null, status: "skipped", decision: PASS(input.committeeSize), callCount: 0,
       skipReason: `daily_llm_call_cap:${used}/${input.dailyCallCap}`,
     };
-    result.id = await persistDebate(db, input, result, []);
+    result.id = await persistDebate(auditDb, input, result, []);
     return result;
   }
 
@@ -115,18 +127,19 @@ export async function runTradeDebate(db: DB, input: TradeDebateInput): Promise<T
       id: null, status: "skipped", decision: PASS(input.committeeSize), callCount: ROLES.length,
       skipReason: `debate_incomplete:${reasons.join("|").slice(0, 500)}`,
     };
-    result.id = await persistDebate(db, input, result, analyses);
+    result.id = await persistDebate(auditDb, input, result, analyses);
     return result;
   }
 
   const result: TradeDebateResult = {
     id: null, status: "completed", decision: applyDebateDecision(input.committeeSize, analyses), callCount: ROLES.length,
   };
-  result.id = await persistDebate(db, input, result, analyses);
+  result.id = await persistDebate(auditDb, input, result, analyses);
   return result;
 }
 
 export async function linkTradeDebate(db: DB, debateId: string | null, orderId: string, positionId: string | null): Promise<void> {
   if (!debateId) return;
-  await db.from("trade_debates").update({ order_id: orderId, position_id: positionId }).eq("id", debateId);
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  await supabaseAdmin.from("trade_debates").update({ order_id: orderId, position_id: positionId }).eq("id", debateId);
 }

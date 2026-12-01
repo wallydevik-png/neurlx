@@ -82,7 +82,7 @@ export async function loadPolicy(
   let weekQuery = supabase.from("positions").select("realized_pnl").eq("user_id", userId)
     .eq("status", "closed").gte("closed_at", weekStart);
   let recentQuery = supabase.from("positions").select("id, realized_pnl, closed_at").eq("user_id", userId)
-    .eq("status", "closed").order("closed_at", { ascending: false }).limit(10);
+    .eq("status", "closed").order("closed_at", { ascending: false }).limit(20);
   let openQuery = supabase.from("positions").select("id").eq("user_id", userId).eq("status", "open");
   if (connectionId) {
     dayQuery = dayQuery.eq("connection_id", connectionId);

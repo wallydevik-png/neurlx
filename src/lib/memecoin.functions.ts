@@ -235,7 +235,8 @@ export const scanMemecoinsNow = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { refreshSignals } = await import("@/lib/memecoin/engine.server");
-    const { candidates, scan } = await refreshSignals(context.supabase);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { candidates, scan } = await refreshSignals(supabaseAdmin);
     return { scanned: candidates.length, scan };
   });
 

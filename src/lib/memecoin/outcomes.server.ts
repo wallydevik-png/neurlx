@@ -22,7 +22,7 @@ export function stableRiskFlags(flags: unknown): string[] {
     if (text.includes("thin liquidity")) categories.add("thin_liquidity");
     else if (text.includes("turnover")) categories.add("turnover");
     else if (text.includes("distribution") || text.includes("sellers")) categories.add("sell_pressure");
-    else if (text.includes("under 15 minutes")) categories.add("launch_window");
+    else if (/^under \d+ minutes/.test(text)) categories.add("launch_window");
     else if (text.includes("vertical")) categories.add("vertical_momentum");
     else if (text.includes("breaking down")) categories.add("breakdown");
     else if (text.includes("liquidity is tiny")) categories.add("low_liquidity_fdv");
