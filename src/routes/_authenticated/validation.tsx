@@ -17,7 +17,7 @@ import { CheckCircle2, XCircle, RefreshCw, AlertTriangle, TrendingDown, Award, B
 export const Route = createFileRoute("/_authenticated/validation")({
   head: () => ({ meta: [{ title: "AI Validation & Optimization — NeurlX" }] }),
   component: ValidationPage,
-  errorComponent: ({ error }) => <div className="p-6 text-destructive">Failed to load: {error.message}</div>,
+  errorComponent: ({ error }) => <div className="p-6 text-destructive">Failed to load: {error instanceof Error ? error.message : String(error)}</div>,
   notFoundComponent: () => <div className="p-6">Not found</div>,
 });
 

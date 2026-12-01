@@ -1,14 +1,14 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AppShell, PageHeader, Metric } from "@/components/AppShell";
 import {
-  getMemecoinDesk, updateMemecoinSettings, saveTradingWalletKey,
+  getMemecoinDesk, updateMemecoinSettings,
   scanMemecoinsNow, snipeSignal, exitMemecoinPosition, runMemecoinCycleNow,
 } from "@/lib/memecoin.functions";
-import { Rocket, Wallet, ShieldAlert, RefreshCw, Play, KeyRound, Eye, EyeOff } from "lucide-react";
+import { Rocket, Wallet, ShieldAlert, RefreshCw, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/memecoin")({
@@ -29,7 +29,6 @@ export const Route = createFileRoute("/_authenticated/memecoin")({
 function MemecoinDesk() {
   const deskFn = useServerFn(getMemecoinDesk);
   const saveFn = useServerFn(updateMemecoinSettings);
-  const importWalletFn = useServerFn(saveTradingWalletKey);
   const scanFn = useServerFn(scanMemecoinsNow);
   const snipeFn = useServerFn(snipeSignal);
   const exitFn = useServerFn(exitMemecoinPosition);
@@ -51,32 +50,11 @@ function MemecoinDesk() {
     private_max_tip_lamports: 0, consecutive_loss_limit: 3, cooldown_minutes: 120,
   });
   const [busy, setBusy] = useState<string | null>(null);
-  const [walletSecret, setWalletSecret] = useState("");
-  const [showWalletSecret, setShowWalletSecret] = useState(false);
-  const [showImport, setShowImport] = useState(false);
 
   useEffect(() => { if (data?.settings) setForm(f => ({ ...f, ...data.settings })); }, [data?.settings]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["memecoin-desk"] });
   const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : "Something went wrong");
-
-  async function importWallet() {
-    if (!walletSecret.trim()) return;
-    try {
-      setBusy("wallet-import");
-      const result = await importWalletFn({ data: { secretKey: walletSecret } });
-      setWalletSecret("");
-      setShowImport(false);
-      toast.success(
-        `Wallet linked: ${result.publicKey.slice(0, 6)}…${result.publicKey.slice(-4)} · ${result.sol.toFixed(4)} SOL`,
-      );
-      refresh();
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy(null);
-    }
-  }
 
   // Toggles persist immediately. Previously they only changed local state, so
   // "Run cycle now" still asked the server — which had the OLD value — and the
@@ -126,7 +104,7 @@ function MemecoinDesk() {
     signal.id,
     signal.rug_check as unknown as { passed: boolean; failures?: string[] } | null,
   ]));
-  const canTrade = Boolean(data?.wallet?.hasKey);
+  const canTrade = Boolean(data?.vault?.address && !data.vault.error);
 
   return (
     <AppShell>
@@ -138,7 +116,7 @@ function MemecoinDesk() {
       {isLoading && <div className="panel p-6 text-sm text-muted-foreground">Loading the desk…</div>}
 
       <div className="grid gap-4 md:grid-cols-4 mt-4">
-        <Metric label="Wallet" value={data?.wallet?.sol != null ? `${data.wallet.sol.toFixed(3)} SOL` : "—"} sub={data?.wallet?.public_key ? `${data.wallet.public_key.slice(0, 4)}…${data.wallet.public_key.slice(-4)}` : "not linked"} />
+        <Metric label="Trading Vault" value={data?.vault?.availableSol != null ? `${data.vault.availableSol.toFixed(3)} SOL` : "—"} sub={data?.vault?.address ? `${data.vault.address.slice(0, 4)}…${data.vault.address.slice(-4)} available` : "not created"} />
         <Metric label="Open snipes" value={String(data?.open?.length ?? 0)} sub={`max ${form.max_open_positions}`} />
         <Metric label="Realised P&L" value={`${(data?.stats.realisedSol ?? 0) >= 0 ? "+" : ""}${(data?.stats.realisedSol ?? 0).toFixed(3)} SOL`} tone={(data?.stats.realisedSol ?? 0) >= 0 ? "pos" : "neg"} />
         <Metric label="Win rate" value={`${data?.stats.winRate ?? 0}%`} sub={`${data?.stats.trades ?? 0} closed`} />
@@ -147,86 +125,41 @@ function MemecoinDesk() {
       <section className="panel p-6 mt-4">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <h2 className="font-semibold flex items-center gap-2"><Wallet className="w-4 h-4" /> Wallet Vault</h2>
+            <h2 className="font-semibold flex items-center gap-2"><Wallet className="w-4 h-4" /> NeurlX Trading Vault</h2>
             <p className="mt-1 text-sm text-muted-foreground max-w-xl">
-              Import a dedicated Phantom wallet to fund and trade directly. Its secret is encrypted immediately,
-              never returned to this screen, and only decrypted server-side when signing a swap.
+              The engine trades only from your available vault balance. Deposit SOL/USDC to your dedicated vault address;
+              a linked wallet is only a withdrawal destination and identity marker, never a funding requirement.
             </p>
           </div>
-          <Button onClick={() => setShowImport(v => !v)}>
-            <KeyRound /> {data?.wallet?.hasKey ? "Replace wallet" : "Import wallet"}
-          </Button>
+          <Button asChild><Link to="/vault">Manage vault</Link></Button>
         </div>
-        {showImport && (
-          <div className="mt-5 border-t border-border pt-5">
-            <label htmlFor="wallet-secret" className="text-sm font-medium">Recovery phrase or private key</label>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Use a separate low-balance trading wallet—not your primary wallet. Supports Phantom recovery phrases,
-              base58 private keys, and 64-byte JSON keys.
-            </p>
-            <div className="relative mt-3">
-              <input
-                id="wallet-secret"
-                type={showWalletSecret ? "text" : "password"}
-                value={walletSecret}
-                onChange={e => setWalletSecret(e.target.value)}
-                maxLength={500}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="Enter wallet recovery phrase or private key"
-                className="w-full rounded-md bg-input border border-border px-3 py-2 pr-11 text-sm font-mono outline-none focus:border-primary"
-              />
-              <Button type="button" variant="ghost" size="icon" onClick={() => setShowWalletSecret(v => !v)}
-                className="absolute right-1 top-1" aria-label={showWalletSecret ? "Hide wallet secret" : "Show wallet secret"}>
-                {showWalletSecret ? <EyeOff /> : <Eye />}
-              </Button>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Button onClick={importWallet} disabled={!walletSecret.trim() || busy === "wallet-import"}>
-                {busy === "wallet-import" ? "Encrypting…" : "Encrypt & import"}
-              </Button>
-              <span className="text-xs text-warning inline-flex items-center gap-1">
-                <ShieldAlert className="w-3.5 h-3.5" /> Never import a wallet holding funds you cannot afford to lose.
-              </span>
-            </div>
-          </div>
-        )}
-        {data?.wallet?.error && (
+        {data?.vault?.error && (
           <p className="mt-4 text-xs text-destructive flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4" /> Balance unavailable: {data.wallet.error}
+            <ShieldAlert className="w-4 h-4" /> Balance unavailable: {data.vault.error}
           </p>
         )}
-        {data?.wallet?.public_key && (
+        {data?.vault?.address && (
           <div className="mt-5 border-t border-border pt-4">
             <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-sm font-medium">Available balance</h3>
-              <span className="font-mono text-sm">
-                {data.wallet.sol != null ? `${data.wallet.sol.toFixed(4)} SOL` : "—"}
-              </span>
+              <h3 className="text-sm font-medium">Available vault balance</h3>
+              <span className="font-mono text-sm">{data.vault.availableSol.toFixed(4)} SOL</span>
             </div>
-            {data.wallet.holdings?.length ? (
+            <p className="mt-1 text-xs text-muted-foreground">{data.vault.reservedSol.toFixed(4)} SOL reserved · {data.vault.sol.toFixed(4)} SOL total on-chain</p>
+            {data.vault.holdings?.length ? (
               <ul className="mt-3 space-y-2">
-                {data.wallet.holdings.map(h => (
+                {data.vault.holdings.map(h => (
                   <li key={h.mint} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="font-medium">
-                      {h.symbol ?? `${h.mint.slice(0, 4)}…${h.mint.slice(-4)}`}
-                    </span>
-                    <span className="font-mono text-muted-foreground">
-                      {h.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 4 })}
-                    </span>
+                    <span className="font-medium">{h.symbol ?? `${h.mint.slice(0, 4)}…${h.mint.slice(-4)}`}</span>
+                    <span className="font-mono text-muted-foreground">{h.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 4 })}</span>
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p className="mt-2 text-xs text-muted-foreground">
-                No memecoin token balances in this wallet yet.
-              </p>
-            )}
+            ) : <p className="mt-2 text-xs text-muted-foreground">No memecoin token balances in this vault yet.</p>}
           </div>
         )}
         {!canTrade && (
           <p className="mt-4 text-xs text-warning flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4" /> No trading wallet configured yet — the sniper can scan but not execute.
+            <ShieldAlert className="w-4 h-4" /> Open the Vault page to create your dedicated deposit address. Scanning remains available.
           </p>
         )}
       </section>
