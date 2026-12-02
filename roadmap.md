@@ -9,3 +9,11 @@
 - [x] G: optional post-approval LLM debate/veto with audit transcripts and daily caps
 - [x] Verify full tests, typecheck, production build, and runtime paths
 - [x] Apply required TanStack security package update and reverify
+
+## Paper arena
+- [ ] Shared exit rules and opt-in live safeguards, persisted re-entry cooldowns
+- [ ] Isolated paper accounts, realistic next-cycle fills, shared market data, atomic cycle persistence
+- [ ] Scheduled metrics, ranking, bounded evolution, champions and human-approved promotion
+- [ ] Arena dashboard, bot details, curves, controls and audit history
+- [ ] Regression tests, full suite, preview validation and schema verification
+- [ ] Document migration-tool dependency exception and remaining limitations
