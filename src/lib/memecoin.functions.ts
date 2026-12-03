@@ -100,10 +100,12 @@ export const updateMemecoinSettings = createServerFn({ method: "POST" })
       "trailing_stop_pct", "min_liquidity_usd", "min_score", "slippage_bps", "max_daily_loss_sol",
       "rugcheck_top1_max_pct", "rugcheck_top10_max_pct", "rugcheck_roundtrip_loss_max_pct",
       "private_max_tip_lamports", "consecutive_loss_limit", "cooldown_minutes",
+      'time_stop_minutes', 'time_stop_flat_pct', 'breakeven_trigger_pct', 'breakeven_buffer_pct',
+      'reentry_cooldown_minutes', 'stop_loss_reentry_cooldown_minutes', 'sol_gate_pct',
     ];
     const patch: Record<string, number | boolean | string> = {};
     for (const [k, v] of Object.entries(data)) {
-      if (k === "enabled" || k === "autotrade" || k === "rugcheck_enabled") patch[k] = Boolean(v);
+      if (k === "enabled" || k === "autotrade" || k === "rugcheck_enabled" || k === 'enhanced_rules_enabled') patch[k] = Boolean(v);
       else if (k === "submission_mode") {
         if (v !== "standard" && v !== "private") throw new Error("Invalid submission mode");
         patch[k] = v;
@@ -123,6 +125,13 @@ export const updateMemecoinSettings = createServerFn({ method: "POST" })
     bounded("private_max_tip_lamports", 0, 100_000_000);
     bounded("consecutive_loss_limit", 1, 20);
     bounded("cooldown_minutes", 1, 10080);
+    bounded('time_stop_minutes', 5, 1440);
+    bounded('time_stop_flat_pct', 0, 10);
+    bounded('breakeven_trigger_pct', 5, 30);
+    bounded('breakeven_buffer_pct', 0, 5);
+    bounded('reentry_cooldown_minutes', 180, 10080);
+    bounded('stop_loss_reentry_cooldown_minutes', 720, 10080);
+    bounded('sol_gate_pct', -4, 0);
     const { error } = await context.supabase.from("memecoin_settings")
       .upsert({ user_id: context.userId, ...patch }, { onConflict: "user_id" });
     if (error) throw new Error(error.message);

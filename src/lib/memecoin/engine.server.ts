@@ -6,6 +6,7 @@ import { decryptJSON } from "@/lib/crypto.server";
 import { evaluateLossStreakAfterClose, isLossCooldownActive } from "@/lib/risk/lossStreak";
 import { runBoundedCycleLoop } from "./cycleLoop";
 import { computeBuyFundingNeed } from "./executionCosts";
+import { EXIT_DEFAULTS, decideExit, reentryAllowed, solEntryAllowed } from './exitRules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB = SupabaseClient<any, any, any>;
@@ -22,9 +23,10 @@ export type MemeSettings = {
   private_max_tip_lamports: number;
   consecutive_loss_limit: number;
   cooldown_minutes: number;
-};
+} & typeof EXIT_DEFAULTS;
 
-const DEFAULTS: MemeSettings = {
+export const DEFAULTS: MemeSettings = {
+  ...EXIT_DEFAULTS,
   enabled: false, autotrade: false, buy_amount_sol: 0.05, max_open_positions: 3,
   take_profit_pct: 60, stop_loss_pct: 25, trailing_stop_pct: 20,
   min_liquidity_usd: 25000, min_score: 70, slippage_bps: 300, max_daily_loss_sol: 0.25,
@@ -167,6 +169,17 @@ async function updateLossCooldownAfterClose(db: DB, userId: string, settings: Me
 export async function buyCandidate(db: DB, userId: string, c: MemeCandidate, s: MemeSettings) {
   const cooldownUntil = await lossCooldownUntil(db, userId);
   if (cooldownUntil) throw new Error(`loss_streak_cooldown:${cooldownUntil}`);
+  if (s.enhanced_rules_enabled) {
+    const { data: lastExit, error } = await db.from('memecoin_reentry_state').select('closed_at,exit_reason')
+      .eq('user_id', userId).eq('mint', c.mint).maybeSingle();
+    if (error) throw new Error('Re-entry safety state unavailable');
+    if (lastExit && !reentryAllowed(Date.parse(lastExit.closed_at), lastExit.exit_reason, Date.now(), s)) throw new Error('token_reentry_cooldown');
+    const { marketForMints } = await import('./scanner.server');
+    const solMarket = await marketForMints([SOL_MINT]);
+    const solChange = solMarket[SOL_MINT]?.change1h ?? null;
+    if (solChange === null) console.warn('[memecoin] SOL market gate price unavailable; fail-open for this optional gate');
+    if (!solEntryAllowed(solChange, s)) throw new Error('sol_market_gate');
+  }
 
   // Shared manual + autonomous boundary: every buy passes on-chain rug checks
   // before any vault reservation or signing operation can occur.
@@ -244,6 +257,9 @@ export async function sellPosition(db: DB, userId: string, positionId: string, r
     }).eq("id", positionId);
     const settings = await loadSettings(db, userId);
     await updateLossCooldownAfterClose(db, userId, settings);
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    await supabaseAdmin.from('memecoin_reentry_state').upsert({ user_id: userId, mint: pos.mint,
+      closed_at: new Date().toISOString(), exit_reason: 'no_tokens_held' });
     return { closed: true, signature: null };
   }
 
@@ -266,6 +282,10 @@ export async function sellPosition(db: DB, userId: string, positionId: string, r
   }).eq("id", positionId);
   await updateLossCooldownAfterClose(db, userId, settings);
 
+  const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+  await supabaseAdmin.from('memecoin_reentry_state').upsert({ user_id: userId, mint: pos.mint,
+    closed_at: new Date().toISOString(), exit_reason: reason });
+
   return { closed: true, signature: result.signature, pnlSol };
 }
 
@@ -280,15 +300,10 @@ export async function manageOpenPositions(db: DB, userId: string, s: MemeSetting
     if (!price) continue;
     const entry = Number(pos.entry_price_usd) || price;
     const peak = Math.max(Number(pos.peak_price_usd) || entry, price);
-    const changePct = ((price - entry) / entry) * 100;
-    const fromPeakPct = ((price - peak) / peak) * 100;
-
-    await db.from("memecoin_positions").update({ peak_price_usd: peak }).eq("id", pos.id);
-
-    let reason: string | null = null;
-    if (changePct >= s.take_profit_pct) reason = `take_profit:+${changePct.toFixed(0)}%`;
-    else if (changePct <= -s.stop_loss_pct) reason = `stop_loss:${changePct.toFixed(0)}%`;
-    else if (changePct > 15 && fromPeakPct <= -s.trailing_stop_pct) reason = `trailing_stop:${fromPeakPct.toFixed(0)}% off peak`;
+    const decision = decideExit({ entry, peak, openedAt: Date.parse(pos.opened_at),
+      ...(pos.stop_price_usd != null ? { stop: Number(pos.stop_price_usd) } : {}) }, price, Date.now(), s);
+    await db.from("memecoin_positions").update({ peak_price_usd: decision.peak, stop_price_usd: decision.stop }).eq("id", pos.id);
+    const reason = decision.reason;
 
     if (reason) {
       try {
@@ -303,7 +318,7 @@ export async function manageOpenPositions(db: DB, userId: string, s: MemeSetting
 }
 
 /** One full autonomous memecoin cycle for a user. */
-export async function runMemecoinCycle(db: DB, userId: string) {
+export async function runMemecoinCycle(db: DB, userId: string, shared?: Awaited<ReturnType<typeof refreshSignals>>) {
   const s = await loadSettings(db, userId);
   if (!s.enabled) return { skipped: "disabled", exits: [] as string[], entries: [] as string[], scan: null };
 
@@ -311,7 +326,7 @@ export async function runMemecoinCycle(db: DB, userId: string) {
   const entries: string[] = [];
   const notes: string[] = [];
 
-  const refreshed = await refreshSignals(db);
+  const refreshed = shared ?? await refreshSignals(db);
   const candidates = refreshed.candidates;
   // Scan telemetry is returned on every path — the user needs to SEE that the
   // scanner looked at 180 tokens and 2 were snipeable rather than assume the
@@ -360,6 +375,6 @@ export async function runMemecoinCycle(db: DB, userId: string) {
 }
 
 /** Repeat complete passes inside the cron budget; each pass and every buy is awaited. */
-export async function runMemecoinCycleLoop(db: DB, userId: string, deadlineMs: number, minGapMs = 4000) {
-  return runBoundedCycleLoop(() => runMemecoinCycle(db, userId), deadlineMs, minGapMs);
+export async function runMemecoinCycleLoop(db: DB, userId: string, deadlineMs: number, minGapMs = 4000, shared?: Awaited<ReturnType<typeof refreshSignals>>) {
+  return runBoundedCycleLoop(() => runMemecoinCycle(db, userId, shared), deadlineMs, minGapMs);
 }

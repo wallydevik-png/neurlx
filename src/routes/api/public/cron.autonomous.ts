@@ -35,6 +35,8 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
             notes?: string[]; scanned?: number; snipeable?: number; passes?: number;
           }> = [];
           const deadlineMs = requestStartedMs + requestBudgetMs - 3_000;
+          const { sharedMemeMarketCycle } = await import('@/lib/memecoin/arenaCoordinator.server');
+          const shared = await sharedMemeMarketCycle(supabaseAdmin, Math.min(deadlineMs, Date.now() + 22000));
           const { data: memeUsers } = await supabaseAdmin.from("memecoin_settings")
             .select("user_id").eq("enabled", true);
           const { runMemecoinCycleLoop } = await import("@/lib/memecoin/engine.server");
@@ -44,7 +46,7 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
             const batch = (memeUsers ?? []).slice(offset, offset + 5);
             const settled = await Promise.all(batch.map(async (m) => {
               try {
-                const r = await runMemecoinCycleLoop(supabaseAdmin, m.user_id, deadlineMs);
+                const r = await runMemecoinCycleLoop(supabaseAdmin, m.user_id, deadlineMs, 4000, shared.refreshed);
                 return {
                   userId: m.user_id, entries: r.entries.length,
                   exits: r.exits.length, skipped: r.skipped,
@@ -62,7 +64,7 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
           }
           const { resolveMemecoinSignalOutcomes } = await import("@/lib/memecoin/outcomes.server");
           const outcomes = await resolveMemecoinSignalOutcomes(supabaseAdmin, deadlineMs, 20);
-          return { results: memeResults, outcomes };
+          return { results: memeResults, outcomes, arena: await shared.paperTask };
         })();
 
         // Reconciliation runs first: check whether the broker still actually
@@ -165,6 +167,7 @@ export const Route = createFileRoute("/api/public/cron/autonomous")({
           reconciliation: reconcileResults, protection: protectionResults,
           memecoin: memeTaskResult.results,
           memecoin_outcomes: memeTaskResult.outcomes,
+          paper_arena: memeTaskResult.arena,
         });
 
       },

@@ -277,6 +277,22 @@ export async function priceForMint(mint: string): Promise<number | null> {
   return price > 0 ? price : null;
 }
 
+/** Read each mint once for the union of paper positions, not once per bot. */
+export async function marketForMints(mints: string[], deadline = Date.now() + 15000) {
+  const market: Record<string, { price: number; liquidity: number; change1h: number | null }> = {};
+  const unique = [...new Set(mints)];
+  for (let offset = 0; offset < unique.length && Date.now() < deadline; offset += 30) {
+    const pairs = await getJson<DexPair[]>(`${DEX_BASE}/tokens/v1/solana/${unique.slice(offset, offset + 30).join(',')}`, 5000);
+    for (const pair of pairs ?? []) {
+      const mint = pair.baseToken.address;
+      const price = Number(pair.priceUsd), liquidity = Number(pair.liquidity?.usd ?? 0);
+      if (pair.chainId !== 'solana' || !(price > 0) || (market[mint]?.liquidity ?? -1) >= liquidity) continue;
+      market[mint] = { price, liquidity, change1h: pair.priceChange?.['h1'] ?? null };
+    }
+  }
+  return market;
+}
+
 /**
  * Optional AI narrative for the top candidates. Purely explanatory — the
  * numeric gates above are what actually authorise a trade.

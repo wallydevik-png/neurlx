@@ -27,6 +27,7 @@ const NAV = [
   { to: "/vault", label: "Trading Vault", icon: Banknote },
   { to: "/live-desk", label: "Live Trading Desk", icon: Wallet },
   { to: "/memecoin", label: "Memecoin Sniper", icon: Rocket },
+  { to: "/arena", label: "Paper Arena", icon: Trophy },
   { to: "/autonomous", label: "Autonomous Engine", icon: Bot },
   { to: "/accounts", label: "Connected Accounts", icon: Plug },
   { to: "/signals", label: "AI Signals", icon: Signal },

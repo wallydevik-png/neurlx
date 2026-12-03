@@ -10,6 +10,7 @@ import {
 } from "@/lib/memecoin.functions";
 import { Rocket, Wallet, ShieldAlert, RefreshCw, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EXIT_DEFAULTS } from '@/lib/memecoin/exitRules';
 
 export const Route = createFileRoute("/_authenticated/memecoin")({
   head: () => ({
@@ -42,6 +43,7 @@ function MemecoinDesk() {
   });
 
   const [form, setForm] = useState({
+    ...EXIT_DEFAULTS,
     enabled: false, autotrade: false, buy_amount_sol: 0.05, max_open_positions: 3,
     take_profit_pct: 60, stop_loss_pct: 25, trailing_stop_pct: 20,
     min_liquidity_usd: 25000, min_score: 70, slippage_bps: 300, max_daily_loss_sol: 0.25,
@@ -166,7 +168,13 @@ function MemecoinDesk() {
 
       <section className="panel p-6 mt-4">
         <h2 className="font-semibold">Sniper controls</h2>
+        <div className="mt-3"><Button variant="outline" asChild><Link to="/arena">Paper Arena</Link></Button></div>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <Toggle label="Enhanced entry / exit safeguards" desc="Time stop, break-even ratchet, token cooldown and SOL market gate."
+            value={form.enhanced_rules_enabled} onChange={v => setForm(f => ({ ...f, enhanced_rules_enabled: v }))} />
+          {(['time_stop_minutes','time_stop_flat_pct','breakeven_trigger_pct','breakeven_buffer_pct','reentry_cooldown_minutes','stop_loss_reentry_cooldown_minutes','sol_gate_pct'] as const).map(key => (
+            <Num key={key} label={key.replaceAll('_', ' ')} value={form[key]} onChange={v => setForm(f => ({ ...f, [key]: v }))} />
+          ))}
           <Toggle label="Sniper enabled" desc="Scans the Solana memecoin market and manages open snipes."
             value={form.enabled} onChange={v => void toggle("enabled", v)} />
           <Toggle label="Auto-execute (real SOL)" desc="Buys qualifying tokens without asking."

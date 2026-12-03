@@ -37,7 +37,8 @@ export interface PaperTrade { id: string; position_id: string; user_id: string; 
   fee_usd: number; slippage_usd: number; price_impact_pct: number; entry_tag: string;
   exit_reason: string; opened_at: string; closed_at: string }
 export interface Observation { mint: string; symbol: string; price: number; liquidity: number;
-  score: number; verdict: string; buySellRatio: number; fdv: number; reasons: string[]; rugPassed: boolean }
+  score: number; verdict: string; buySellRatio: number; fdv: number; reasons: string[]; rugPassed: boolean;
+  rugMetrics?: { top1HolderPct?: number; top10HolderPct?: number; roundTripLossPct?: number } }
 export function entrySafe(c: Observation) {
   return c.rugPassed && c.verdict === 'snipe' && c.price > 0 && c.liquidity >= 15000
     && c.buySellRatio >= 0.6 && (c.fdv <= 0 || c.liquidity / c.fdv >= 0.008);

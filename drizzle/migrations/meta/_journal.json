@@ -15,6 +15,13 @@
       "when": 1796180103530,
       "tag": "0001_paper_arena",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796256721615,
+      "tag": "0002_paper_champion_promotion",
+      "breakpoints": true
     }
   ]
 }

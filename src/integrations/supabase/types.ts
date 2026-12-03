@@ -5085,6 +5085,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      promote_paper_champion: {
+        Args: { _bot_id: string; _user_id: string }
+        Returns: undefined
+      }
       release_vault_funds: {
         Args: { _reservation_id: string; _status?: string; _user_id: string }
         Returns: boolean
