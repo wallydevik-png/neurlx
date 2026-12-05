@@ -49,6 +49,10 @@ describe('paper fills and isolation',()=>{
   const result=advanceBot(bot,account,[],[c,c],{},100,0,1000,id);
   expect(result.positions).toHaveLength(1);
  });
+ it('control baseline uses live SOL buy size with paper liquidity caps',()=>{
+  const result=advanceBot({...bot,role:'control',params:{...BOT_DEFAULTS,control_buy_amount_sol:.05}},account,[],[c],{},100,0,1000,id);
+  expect(result.positions[0].amount_usd).toBe(5);
+ });
 });
 describe('metrics and evolution',()=>{
  it('requires 30 closed trades to rank',()=>{

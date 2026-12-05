@@ -9,7 +9,7 @@ export const PARAM_RANGES: Record<string, [number, number]> = {
   stop_loss_reentry_cooldown_minutes: [720, 10080], sol_gate_pct: [-4, 0],
 };
 export type BotParams = ExitParams & { min_score: number; max_open_positions: number;
-  position_pct_of_equity: number; max_position_pct_of_liquidity: number };
+  position_pct_of_equity: number; max_position_pct_of_liquidity: number; control_buy_amount_sol?: number };
 export const BOT_DEFAULTS: BotParams = { ...EXIT_DEFAULTS, enhanced_rules_enabled: true,
   min_score: 70, take_profit_pct: 60, stop_loss_pct: 25, trailing_stop_pct: 20,
   max_open_positions: 3, position_pct_of_equity: 5, max_position_pct_of_liquidity: 1 };

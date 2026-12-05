@@ -11,9 +11,9 @@
 - [x] Apply required TanStack security package update and reverify
 
 ## Paper arena
-- [ ] Shared exit rules and opt-in live safeguards, persisted re-entry cooldowns
-- [ ] Isolated paper accounts, realistic next-cycle fills, shared market data, atomic cycle persistence
-- [ ] Scheduled metrics, ranking, bounded evolution, champions and human-approved promotion
-- [ ] Arena dashboard, bot details, curves, controls and audit history
-- [ ] Regression tests, full suite, preview validation and schema verification
-- [ ] Document migration-tool dependency exception and remaining limitations
+- [x] Shared exit rules and opt-in live safeguards, persisted re-entry cooldowns
+- [x] Isolated paper accounts, realistic next-cycle fills, shared market data, atomic cycle persistence
+- [x] Scheduled metrics, ranking, bounded evolution, champions and human-approved promotion
+- [x] Arena dashboard, bot details, curves, controls and audit history
+- [x] Regression tests, full suite, preview validation and schema verification
+- [x] Document migration-tool dependency exception and remaining limitations

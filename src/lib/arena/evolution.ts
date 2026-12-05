@@ -9,6 +9,7 @@ export function mutateParams(parent: BotParams, second: BotParams | null, random
     const blended=random()<0.5?(a+b)/2:a;
     (next as unknown as Record<string,unknown>)[key]=blended*(random()<0.5?1-magnitude:1+magnitude);
   }
+  delete next.control_buy_amount_sol;
   return clampParams(next);
 }
 export function evolutionPlan(bots: Bot[], ranking: string[], metrics: Record<string,Metrics>, last: number | null, now: number, hours: number) {

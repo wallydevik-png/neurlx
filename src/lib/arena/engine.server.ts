@@ -41,7 +41,7 @@ export async function runPaperUser(db:DB,userId:string,candidates:Observation[],
     if(bot.role==='control' && live) {
       const next={...BOT_DEFAULTS};
       for(const key of Object.keys(next)) if(key in live)(next as unknown as Record<string,unknown>)[key]=live[key];
-      bot.params=next; // Control mirrors live settings; never mutate or retire it.
+      bot.params={...next,control_buy_amount_sol:Number(live.buy_amount_sol)}; // Control mirrors live settings; never mutate or retire it.
     }
     const account=accounts.find(a=>a.bot_id===bot.id);if(!account)throw new Error('paper_infrastructure:account_missing');
     const recent=(tradesRaw as PaperTrade[]).filter(t=>t.bot_id===bot.id).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));

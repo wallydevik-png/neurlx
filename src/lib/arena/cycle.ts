@@ -5,6 +5,10 @@ export function advanceBot(bot:Bot, original:Account, originalPositions:PaperPos
   market:Record<string,{price:number;liquidity:number}>, solUsd:number|null, solChange:number|null, now:number, id:()=>string) {
   const account={...original}; const positions=originalPositions.map(p=>({...p})); const trades:PaperTrade[]=[];
   const stamp=new Date(now).toISOString(); const params=bot.params;
+  const budgetFor=(cash:number,liquidity:number)=>Math.min(
+    positionBudget(account.equity_usd,cash,liquidity,params.position_pct_of_equity,params.max_position_pct_of_liquidity),
+    bot.role==='control' && params.control_buy_amount_sol!=null && solUsd!==null ? params.control_buy_amount_sol*solUsd : Infinity,
+  );
   for (const pos of positions.filter(p=>p.bot_id===bot.id && ['pending','open'].includes(p.status))) {
     const quote=market[pos.mint];
     if (pos.status==='pending') {
@@ -13,7 +17,7 @@ export function advanceBot(bot:Bot, original:Account, originalPositions:PaperPos
         pos.status='cancelled'; pos.closed_at=stamp; pos.exit_reason='entry_expired_or_rejected'; continue;
       }
       if (now<=Date.parse(pos.created_at) || !quote || !candidate || !entrySafe(candidate) || solUsd===null || !solEntryAllowed(solChange,params)) continue;
-      const budget=positionBudget(account.equity_usd,account.cash_usd,quote.liquidity,params.position_pct_of_equity,params.max_position_pct_of_liquidity);
+      const budget=budgetFor(account.cash_usd,quote.liquidity);
       const size=Math.min(pos.amount_usd,budget);
       const fill=modeledFill('buy',size,quote.price,quote.liquidity,solUsd);
       if (!fill || size+fill.fee>account.cash_usd) {pos.status='cancelled';pos.closed_at=stamp;pos.exit_reason='fill_unavailable';continue;}
@@ -50,7 +54,7 @@ export function advanceBot(bot:Bot, original:Account, originalPositions:PaperPos
     const latest=positions.filter(p=>p.bot_id===bot.id && p.mint===c.mint && p.status==='closed')
       .sort((a,b)=>Date.parse(b.closed_at??'')-Date.parse(a.closed_at??''))[0];
     if(latest && !reentryAllowed(Date.parse(latest.closed_at??''),latest.exit_reason??'',now,params))continue;
-    const size=positionBudget(account.equity_usd,account.cash_usd-earmarked,c.liquidity,params.position_pct_of_equity,params.max_position_pct_of_liquidity);
+    const size=budgetFor(account.cash_usd-earmarked,c.liquidity);
     if(!(size>1) || !modeledFill('buy',size,c.price,c.liquidity,solUsd))continue;
     const pending:PaperPosition={id:id(),bot_id:bot.id,user_id:bot.user_id,mint:c.mint,symbol:c.symbol,status:'pending',amount_usd:size,
       tokens:0,entry_price_usd:0,peak_price_usd:0,stop_price_usd:0,liquidity_usd:c.liquidity,
