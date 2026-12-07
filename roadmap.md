@@ -18,3 +18,11 @@
 - [x] Regression tests, full suite, preview validation and schema verification
 - [x] Document migration-tool dependency exception and remaining limitations
 - [x] Isolate seed/evolved paper daily loss caps, expose owner settings, apply migration, and verify persistence and risk regressions (378 tests passed; signed-in save/reload verified)
+
+## All-Father observers
+- [ ] Remove requested Arena labels and add full per-bot transaction history
+- [ ] Read-only independent observer profiles, consensus and champion decisions
+- [ ] Durable shadow trades and evidence gates with owner-confirmed live activation
+- [ ] Existing live entry integration, atomic observer limits, demotion and kill switch preserving exits
+- [ ] Decision evidence, shared-scan consensus and actual/model slippage audit
+- [ ] Verify schema, safety tests, full suite and signed-in UI; document defaults and uncertainties
