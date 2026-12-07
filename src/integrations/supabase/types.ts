@@ -2691,6 +2691,7 @@ export type Database = {
           last_cycle_at: string | null
           last_evolution_at: string | null
           max_bots: number
+          paper_daily_loss_pct: number
           revision: number
           starting_balance_usd: number
           user_id: string
@@ -2704,6 +2705,7 @@ export type Database = {
           last_cycle_at?: string | null
           last_evolution_at?: string | null
           max_bots?: number
+          paper_daily_loss_pct?: number
           revision?: number
           starting_balance_usd?: number
           user_id: string
@@ -2716,6 +2718,7 @@ export type Database = {
           last_cycle_at?: string | null
           last_evolution_at?: string | null
           max_bots?: number
+          paper_daily_loss_pct?: number
           revision?: number
           starting_balance_usd?: number
           user_id?: string

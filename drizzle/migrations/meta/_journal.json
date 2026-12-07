@@ -29,6 +29,13 @@
       "when": 1796442149915,
       "tag": "0003_paper_read_only_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796671101943,
+      "tag": "0004_paper_daily_loss",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { Bot,Account,PaperPosition,PaperTrade } from './arena/model';
 import type { Metrics } from './arena/metrics';
+import { paperDailyLossSchema } from './arena/risk';
 export const getArena=createServerFn({method:'GET'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
   const {supabase:db,userId}=context;
   const results=await Promise.all([
@@ -28,7 +29,7 @@ export const getArena=createServerFn({method:'GET'}).middleware([requireSupabase
 export const arenaQuery=queryOptions({queryKey:['paper-arena'],queryFn:()=>getArena(),refetchInterval:30000});
 const settingsSchema=z.object({arena_enabled:z.boolean().optional(),starting_balance_usd:z.number().positive().max(1000000).optional(),
   max_bots:z.number().int().min(1).max(12).optional(),assessment_interval_hours:z.number().min(1).max(168).optional(),
-  evolution_min_hours:z.number().min(24).max(720).optional()});
+  evolution_min_hours:z.number().min(24).max(720).optional(),paper_daily_loss_pct:paperDailyLossSchema.optional()});
 export const saveArena=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((d:unknown)=>settingsSchema.parse(d))
   .handler(async({data,context})=>{
     const {supabaseAdmin}=await import('@/integrations/supabase/client.server');

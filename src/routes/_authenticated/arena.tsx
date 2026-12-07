@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { arenaQuery, saveArena, resetArena, promoteArenaChampion, runArenaNow } from '@/lib/arena.functions';
 import { promotionPatch } from '@/lib/arena/promotion';
 import type { BotParams } from '@/lib/arena/model';
+import { PAPER_DAILY_LOSS_PCT } from '@/lib/arena/risk';
 export const Route=createFileRoute('/_authenticated/arena')({
   loader:({context})=>context.queryClient.ensureQueryData(arenaQuery),
   head:()=>({meta:[{title:'Paper Arena — NeurlX'},{name:'description',content:'Compare evolving paper trading bots against a live-settings control with liquidity-aware simulated fills.'},
@@ -30,7 +31,8 @@ function Arena(){
   const save=useServerFn(saveArena),reset=useServerFn(resetArena),promote=useServerFn(promoteArenaChampion),run=useServerFn(runArenaNow);
   const [selected,setSelected]=useState<string|null>(null),[dialog,setDialog]=useState<'reset'|'promote'|null>(null),[busy,setBusy]=useState(false);
   const [settings,setSettings]=useState({starting_balance_usd:Number(data.settings?.starting_balance_usd??1000000),max_bots:data.settings?.max_bots??8,
-    assessment_interval_hours:Number(data.settings?.assessment_interval_hours??6),evolution_min_hours:Number(data.settings?.evolution_min_hours??24)});
+    assessment_interval_hours:Number(data.settings?.assessment_interval_hours??6),evolution_min_hours:Number(data.settings?.evolution_min_hours??24),
+    paper_daily_loss_pct:Number(data.settings?.paper_daily_loss_pct??PAPER_DAILY_LOSS_PCT)});
   const refresh=()=>qc.invalidateQueries({queryKey:['paper-arena']});
   async function action(work:()=>Promise<unknown>,message:string){try{setBusy(true);await work();toast.success(message);await refresh();}catch(e){toast.error(e instanceof Error?e.message:'Arena action failed');}finally{setBusy(false);}}
   const active=data.bots.filter(b=>b.status==='active');const metrics=data.assessment?.metrics??{};
@@ -73,7 +75,8 @@ function Arena(){
       </>}</section>
       <section className="space-y-6"><div><h2 className="font-semibold">Latest assessment</h2><p className="text-sm text-muted-foreground mt-3 leading-relaxed">{data.assessment?.comparison??'The first assessment will appear after a paper cycle.'}</p></div>
         <div><h2 className="font-semibold flex items-center gap-2"><ShieldCheck className="size-4 text-primary" /> Champion review</h2>{champion&&patch?<><dl className="mt-3 text-xs space-y-2">{Object.entries(patch).map(([k,v])=><div key={k} className="flex justify-between gap-2"><dt>{k.replaceAll('_',' ')}</dt><dd>{String((data.live as unknown as Record<string,unknown>)?.[k]??'—')} → {String(v)}</dd></div>)}</dl><Button className="mt-4" disabled={busy} onClick={()=>setDialog('promote')}>Apply to live settings</Button></>:<p className="text-sm text-muted-foreground mt-3">No qualified champion. Live settings remain unchanged.</p>}</div>
-        <div><h2 className="font-semibold">Arena settings</h2><div className="grid grid-cols-2 gap-3 mt-3">{Object.entries(settings).map(([key,value])=><label key={key} className="text-xs text-muted-foreground">{key.replaceAll('_',' ')}<Input type="number" aria-label={key.replaceAll('_',' ')} value={value} onChange={e=>setSettings(s=>({...s,[key]:Number(e.target.value)}))} className="mt-1 text-foreground" /></label>)}</div>
+        <div><h2 className="font-semibold">Arena settings</h2><div className="grid grid-cols-2 gap-3 mt-3">{Object.entries(settings).map(([key,value])=><label key={key} className="text-xs text-muted-foreground">{key==='paper_daily_loss_pct'?'Paper daily loss cap (%)':key.replaceAll('_',' ')}<Input type="number" aria-label={key==='paper_daily_loss_pct'?'Paper daily loss cap (%)':key.replaceAll('_',' ')} {...(key==='paper_daily_loss_pct'?{min:0.1,max:10,step:0.1}:{})} value={value} onChange={e=>setSettings(s=>({...s,[key]:Number(e.target.value)}))} className="mt-1 text-foreground" /></label>)}</div>
+          <p className="text-xs text-muted-foreground mt-2">Paper cap: {settings.paper_daily_loss_pct}% of each seed/evolved bot’s equity over 24 hours. Control retains live limits; real-money limits are unchanged.</p>
           <p className="text-xs text-muted-foreground mt-2">Balance and bot-count changes apply on reset.</p><div className="flex gap-2 flex-wrap mt-3"><Button variant="outline" disabled={busy} onClick={()=>void action(()=>save({data:settings}),'Arena settings saved')}>Save settings</Button><Button variant="outline" disabled={busy} onClick={()=>setDialog('reset')}><RotateCcw className="size-4" /> Reset arena</Button></div></div>
       </section>
     </div>

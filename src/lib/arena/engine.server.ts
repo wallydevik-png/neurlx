@@ -3,6 +3,7 @@ import { BOT_DEFAULTS, type Bot, type Account, type PaperPosition, type PaperTra
 import { advanceBot } from './cycle';
 import { measure, rankBots, compareBots, type Metrics } from './metrics';
 import { championEligible, evolutionPlan, mutateParams } from './evolution';
+import { paperDailyLossBlocked, PAPER_DAILY_LOSS_PCT } from './risk';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type DB=SupabaseClient<any,any,any>;
 export async function readRows(db:DB,table:string,userId:string,deadline:number, since?:{column:string;value:string}) {
@@ -49,7 +50,9 @@ export async function runPaperUser(db:DB,userId:string,candidates:Observation[],
     const lossLimit=Number(live?.consecutive_loss_limit??3);
     const lossStreak=recent.length>=lossLimit && recent.slice(0,lossLimit).every(t=>t.pnl_usd<0);
     const cooling=lossStreak && now-Date.parse(recent[0].closed_at)<Number(live?.cooldown_minutes??120)*60000;
-    const dailyBlocked=solUsd!==null && dailyPnl<=-Math.abs(Number(live?.max_daily_loss_sol??0.25))*solUsd;
+    const dailyBlocked=bot.role==='control'
+      ? solUsd!==null && dailyPnl<=-Math.abs(Number(live?.max_daily_loss_sol??0.25))*solUsd
+      : paperDailyLossBlocked(Number(account.equity_usd),dailyPnl,Number(state.paper_daily_loss_pct??PAPER_DAILY_LOSS_PCT));
     const allowed=cooling||dailyBlocked?[]:candidates.filter(c=>c.liquidity>=Number(live?.min_liquidity_usd??25000)
       && (!c.rugMetrics || ((c.rugMetrics.top1HolderPct??100)<=Number(live?.rugcheck_top1_max_pct??20)
         && (c.rugMetrics.top10HolderPct??100)<=Number(live?.rugcheck_top10_max_pct??50)

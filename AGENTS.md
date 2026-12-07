@@ -13,3 +13,4 @@
 - Paper cycles persist with a per-user optimistic revision under a database lock, so overlapping cron ticks cannot double-fill orders or evolve twice.
 - Live and paper exits share a pure decision function; new live entry/exit safeguards are opt-in and never disable existing protections.
 - Database migrations are authored in supabase/migrations and applied using the platform migration tool; its Drizzle journal and development tooling must remain intact because the platform requires them.
+- Seed/evolved paper bots use an arena-only equity-percentage daily loss cap; Control keeps the live cap to preserve its fixed benchmark without loosening live protections.

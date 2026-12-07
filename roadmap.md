@@ -17,3 +17,4 @@
 - [x] Arena dashboard, bot details, curves, controls and audit history
 - [x] Regression tests, full suite, preview validation and schema verification
 - [x] Document migration-tool dependency exception and remaining limitations
+- [x] Isolate seed/evolved paper daily loss caps, expose owner settings, apply migration, and verify persistence and risk regressions (378 tests passed; signed-in save/reload verified)
