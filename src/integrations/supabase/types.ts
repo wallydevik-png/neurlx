@@ -48,6 +48,186 @@ export type Database = {
         }
         Relationships: []
       }
+      allfather_decisions: {
+        Row: {
+          approved: boolean
+          created_at: string
+          evidence: NonNullable<Json>
+          father_id: string | null
+          id: string
+          mint: string | null
+          mode: string
+          outcome: Json | null
+          reason: string
+          symbol: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          approved?: boolean
+          created_at?: string
+          evidence?: NonNullable<Json>
+          father_id?: string | null
+          id?: string
+          mint?: string | null
+          mode: string
+          outcome?: Json | null
+          reason: string
+          symbol?: string | null
+          user_id: string
+        }
+        Update: {
+          approved?: boolean
+          created_at?: string
+          evidence?: NonNullable<Json>
+          father_id?: string | null
+          id?: string
+          mint?: string | null
+          mode?: string
+          outcome?: Json | null
+          reason?: string
+          symbol?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "allfather_decisions_father_id_fkey"
+            columns: ["father_id"]
+            isOneToOne: false
+            referencedRelation: "allfather_observers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      allfather_live_claims: {
+        Row: {
+          actual_impact_pct: number | null
+          amount_sol: number
+          closed_at: string | null
+          created_at: string
+          decision_id: string
+          father_id: string
+          id: string
+          mint: string
+          model_impact_pct: number | null
+          params: NonNullable<Json>
+          pnl_sol: number | null
+          position_id: string | null
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          actual_impact_pct?: number | null
+          amount_sol: number
+          closed_at?: string | null
+          created_at?: string
+          decision_id: string
+          father_id: string
+          id?: string
+          mint: string
+          model_impact_pct?: number | null
+          params: NonNullable<Json>
+          pnl_sol?: number | null
+          position_id?: string | null
+          status?: string
+          user_id: string
+        }
+        Update: {
+          actual_impact_pct?: number | null
+          amount_sol?: number
+          closed_at?: string | null
+          created_at?: string
+          decision_id?: string
+          father_id?: string
+          id?: string
+          mint?: string
+          model_impact_pct?: number | null
+          params?: NonNullable<Json>
+          pnl_sol?: number | null
+          position_id?: string | null
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "allfather_live_claims_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "allfather_decisions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "allfather_live_claims_father_id_fkey"
+            columns: ["father_id"]
+            isOneToOne: false
+            referencedRelation: "allfather_observers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      allfather_observers: {
+        Row: {
+          demotion_reason: string | null
+          evidence: NonNullable<Json>
+          id: string
+          kind: string
+          last_cycle_at: string | null
+          limits: NonNullable<Json>
+          live_since: string | null
+          mode: string
+          profiles: NonNullable<Json>
+          shadow: NonNullable<Json>
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          demotion_reason?: string | null
+          evidence?: NonNullable<Json>
+          id?: string
+          kind: string
+          last_cycle_at?: string | null
+          limits?: NonNullable<Json>
+          live_since?: string | null
+          mode?: string
+          profiles?: NonNullable<Json>
+          shadow?: NonNullable<Json>
+          user_id: string
+        }
+        Update: {
+          demotion_reason?: string | null
+          evidence?: NonNullable<Json>
+          id?: string
+          kind?: string
+          last_cycle_at?: string | null
+          limits?: NonNullable<Json>
+          live_since?: string | null
+          mode?: string
+          profiles?: NonNullable<Json>
+          shadow?: NonNullable<Json>
+          user_id?: string
+        }
+        Relationships: []
+      }
+      allfather_settings: {
+        Row: {
+          killed: boolean
+          revision: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          killed?: boolean
+          revision?: number
+          user_id: string
+        }
+        Update: {
+          killed?: boolean
+          revision?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       api_request_log: {
         Row: {
           connection_id: string | null
@@ -1747,6 +1927,7 @@ export type Database = {
       }
       memecoin_positions: {
         Row: {
+          allfather_id: string | null
           amount_sol: number
           closed_at: string | null
           entry_price_usd: number | null
@@ -1769,6 +1950,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          allfather_id?: string | null
           amount_sol: number
           closed_at?: string | null
           entry_price_usd?: number | null
@@ -1790,6 +1972,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          allfather_id?: string | null
           amount_sol?: number
           closed_at?: string | null
           entry_price_usd?: number | null
@@ -5052,6 +5235,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_allfather_live: {
+        Args: {
+          _amount: number
+          _decision_id: string
+          _father_id: string
+          _mint: string
+          _model_impact: number
+          _params: Json
+          _user_id: string
+        }
+        Returns: string
+      }
       claim_vault_funds: {
         Args: {
           _amount: number
@@ -5066,6 +5261,10 @@ export type Database = {
           id: string
           reserved: number
         }[]
+      }
+      commit_allfather_cycle: {
+        Args: { _payload: Json; _revision: number; _user_id: string }
+        Returns: boolean
       }
       commit_paper_cycle: {
         Args: { _payload: Json; _revision: number; _user_id: string }
@@ -5098,6 +5297,18 @@ export type Database = {
       }
       reset_paper_arena: { Args: { _user_id: string }; Returns: undefined }
       seed_paper_arena: { Args: { _user_id: string }; Returns: undefined }
+      update_allfather_controls: {
+        Args: {
+          _confirmed: boolean
+          _father_id: string
+          _kill: boolean
+          _limits: Json
+          _mode: string
+          _revision: number
+          _user_id: string
+        }
+        Returns: boolean
+      }
     }
     Enums: {
       app_role: "admin" | "user"

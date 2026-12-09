@@ -5,7 +5,7 @@ export const LIMIT_DEFAULTS = { max_capital_sol: 0.1, max_position_sol: 0.025, m
 export const limitsSchema = z.object({max_capital_sol:z.number().positive().max(100),max_position_sol:z.number().positive().max(100),max_open_positions:z.number().int().min(1).max(12),daily_loss_sol:z.number().positive().max(100),drawdown_pct:z.number().positive().max(50),loss_streak:z.number().int().min(1).max(20),consensus_n:z.number().int().min(1).max(8),top_n:z.number().int().min(1).max(8)}).refine(l=>l.max_position_sol<=l.max_capital_sol && l.daily_loss_sol<=l.max_capital_sol && l.consensus_n<=l.top_n,'Limits must fit capital and quorum');
 export type Limits = z.infer<typeof limitsSchema>;
 export type Evidence = {count:number; expectancy:number; expectancyPct:number; controlCount:number; controlExpectancyPct:number; eligible:boolean; since:string|null; reason:string};
-export type Shadow = {account:Account|null; positions:PaperPosition[]; trades:PaperTrade[]; startedAt:string|null; params:BotParams; evidence:Evidence};
+export type Shadow = {account:Account|null; positions:PaperPosition[]; trades:PaperTrade[]; startedAt:string|null; params:BotParams; evidence:Evidence; plans?:Record<string,BotParams>};
 export const EMPTY_EVIDENCE:Evidence={count:0,expectancy:0,expectancyPct:0,controlCount:0,controlExpectancyPct:0,eligible:false,since:null,reason:'Needs 100 closed shadow trades'};
 export function emptyShadow():Shadow{return {account:null,positions:[],trades:[],startedAt:null,params:{...BOT_DEFAULTS},evidence:{...EMPTY_EVIDENCE}};}
 export function evidenceGate(trades:PaperTrade[],control:PaperTrade[],since:string|null):Evidence {

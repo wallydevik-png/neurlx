@@ -1,6 +1,7 @@
 import type { Bot, PaperPosition, PaperTrade, Observation, BotParams } from '../arena/model';
 import { entrySafe } from '../arena/model';
 import { reentryAllowed, solEntryAllowed } from '../memecoin/exitRules';
+import { modeledFill, positionBudget } from '../arena/fills';
 import type { Limits, FatherKind } from './model';
 export function botProfile(bot:Bot,trades:PaperTrade[]){
   const rows=trades.filter(t=>t.bot_id===bot.id),net=rows.reduce((s,t)=>s+t.pnl_usd,0);
@@ -15,10 +16,14 @@ export function botProfile(bot:Bot,trades:PaperTrade[]){
     strengths:entries.filter(v=>v.expectancy>0).slice(0,3),weaknesses:[...entries].reverse().filter(v=>v.expectancy<0).slice(0,3),entries,exits,
     regimes:{status:'unavailable',reason:'Historical arena trades do not record market regime; no inferred regime evidence is used'}};
 }
-export type Study = {bots:Bot[]; positions:PaperPosition[]; trades:PaperTrade[]; ranking:string[]; championIds:string[]; solChange:number|null; now:number; liveMinLiquidity:number; paperLossPct:number; liveLossSol:number; lossLimit:number; cooldownMinutes:number; solUsd:number|null; accounts:Record<string,number>};
+export type Study = {bots:Bot[]; positions:PaperPosition[]; trades:PaperTrade[]; ranking:string[]; championIds:string[]; solChange:number|null; now:number; liveMinLiquidity:number; paperLossPct:number; liveLossSol:number; lossLimit:number; cooldownMinutes:number; solUsd:number|null; accounts:Record<string,number>; cash:Record<string,number>; rugLimits:{top1:number;top10:number;roundTrip:number}; live:Record<string,unknown>};
 export function botWouldEnter(bot:Bot,c:Observation,study:Study){
   const p=bot.params,own=study.positions.filter(v=>v.bot_id===bot.id),active=own.filter(v=>v.status==='open'||v.status==='pending');
   if(!entrySafe(c)||c.score<p.min_score||c.liquidity<study.liveMinLiquidity||active.length>=p.max_open_positions||active.some(v=>v.mint===c.mint)||!solEntryAllowed(study.solChange,p))return false;
+  if(!c.rugMetrics || (c.rugMetrics.top1HolderPct??100)>study.rugLimits.top1 || (c.rugMetrics.top10HolderPct??100)>study.rugLimits.top10 || (c.rugMetrics.roundTripLossPct??100)>study.rugLimits.roundTrip)return false;
+  const cash=(study.cash[bot.id]??0)-active.filter(v=>v.status==='pending').reduce((sum,v)=>sum+v.amount_usd,0);
+  const size=Math.min(positionBudget(study.accounts[bot.id]??0,cash,c.liquidity,p.position_pct_of_equity,p.max_position_pct_of_liquidity),bot.role==='control'&&p.control_buy_amount_sol!=null?p.control_buy_amount_sol*(study.solUsd??0):Infinity);
+  if(study.solUsd===null || !(size>1) || !modeledFill('buy',size,c.price,c.liquidity,study.solUsd))return false;
   const recent=study.trades.filter(t=>t.bot_id===bot.id && Date.parse(t.closed_at)>=study.now-86400000).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));
   const pnl=recent.reduce((s,t)=>s+t.pnl_usd,0),cap=bot.role==='control'?study.liveLossSol*(study.solUsd??0):(study.accounts[bot.id]??0)*study.paperLossPct/100;
   if(!(cap>0)||pnl<=-cap)return false;

@@ -2,14 +2,14 @@ import { decideExit, reentryAllowed, solEntryAllowed } from '../memecoin/exitRul
 import { entrySafe, type Bot, type Account, type PaperPosition, type PaperTrade, type Observation } from './model';
 import { modeledFill, positionBudget } from './fills';
 export function advanceBot(bot:Bot, original:Account, originalPositions:PaperPosition[], candidates:Observation[],
-  market:Record<string,{price:number;liquidity:number}>, solUsd:number|null, solChange:number|null, now:number, id:()=>string) {
+  market:Record<string,{price:number;liquidity:number}>, solUsd:number|null, solChange:number|null, now:number, id:()=>string, processExisting=true) {
   const account={...original}; const positions=originalPositions.map(p=>({...p})); const trades:PaperTrade[]=[];
   const stamp=new Date(now).toISOString(); const params=bot.params;
   const budgetFor=(cash:number,liquidity:number)=>Math.min(
     positionBudget(account.equity_usd,cash,liquidity,params.position_pct_of_equity,params.max_position_pct_of_liquidity),
     bot.role==='control' && params.control_buy_amount_sol!=null && solUsd!==null ? params.control_buy_amount_sol*solUsd : Infinity,
   );
-  for (const pos of positions.filter(p=>p.bot_id===bot.id && ['pending','open'].includes(p.status))) {
+  for (const pos of positions.filter(p=>processExisting && p.bot_id===bot.id && ['pending','open'].includes(p.status))) {
     const quote=market[pos.mint];
     if (pos.status==='pending') {
       const candidate=candidates.find(c=>c.mint===pos.mint);
